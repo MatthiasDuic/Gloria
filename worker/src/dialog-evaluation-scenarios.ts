@@ -63,7 +63,7 @@ export const DIALOG_EVALUATION_SCENARIOS: DialogScenario[] = [
   { id: "event-tax-advisor", category: "customer-events", turns: [{ role: "user", text: "Das macht alles mein Steuerberater." }], expected: { eventType: "objection", eventKind: "existing_advisor" } },
   { id: "event-farewell", category: "customer-events", turns: [{ role: "user", text: "Danke, auf Wiederhören." }], expected: { eventType: "clear_rejection" } },
   { id: "event-factual-no", category: "customer-events", turns: [{ role: "user", text: "Nein, ich bin gesetzlich versichert." }], expected: { eventType: "answer" } },
-  { id: "event-unclear-mhm", category: "customer-events", turns: [{ role: "user", text: "Mhm." }], expected: { eventType: "unclear" } },
+  { id: "event-backchannel-mhm", category: "customer-events", turns: [{ role: "user", text: "Mhm." }], expected: { eventType: "answer" } },
   { id: "event-unclear-asr", category: "customer-events", turns: [{ role: "user", text: "Anlıyorum." }], expected: { eventType: "unclear" } },
   { id: "event-normal-answer", category: "customer-events", turns: [{ role: "user", text: "Das wäre langfristig eine Belastung." }], expected: { eventType: "answer" } },
 

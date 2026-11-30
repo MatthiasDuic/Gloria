@@ -1066,7 +1066,7 @@ test("opens with a short topic and one time question, without a pitch", () => {
     topic: "private Krankenversicherung",
     callObjective: "Es geht um die Beitragsentwicklung in der Gesundheitsversorgung. Den heutigen Beitrag erfragen.",
   });
-  assert.equal(pkv, "Es geht um steigende Gesundheitskosten und darum, wie sie im Alter planbar bleiben. Passt es kurz?");
+  assert.equal(pkv, "Ich halte es kurz – Gesundheitskosten sind schon trocken genug, da muss mein Anruf nicht auch noch lang sein: Es geht um steigende Gesundheitskosten und darum, wie sie im Alter planbar bleiben. Passt es kurz?");
   assert.match(buildDecisionMakerTopicQuestion({ ownerRealName: "Frau Anna Muster", topic: "Recruiting", receptionTopicReason: "Frage zum Thema Personalbedarf." }),
     /Ich rufe zum Thema Personalbedarf an\. Passt es kurz\?$/);
   assert.match(buildDecisionMakerTopicQuestion({ ownerRealName: "Matthias Duic", topic: "Recruiting" }),
@@ -1093,7 +1093,7 @@ test("an interrupted opening reports only the heard part and keeps the topic pen
     topic: "private Krankenversicherung",
     callObjective: "Es geht um die Beitragsentwicklung in der Gesundheitsversorgung.",
   });
-  const topic = "Es geht um steigende Gesundheitskosten und darum, wie sie im Alter planbar bleiben. Passt es kurz?";
+  const topic = "Ich halte es kurz – Gesundheitskosten sind schon trocken genug, da muss mein Anruf nicht auch noch lang sein: Es geht um steigende Gesundheitskosten und darum, wie sie im Alter planbar bleiben. Passt es kurz?";
 
   const duringIdentity = planInterruptedOpening(opening, 4_000);
   assert.ok(duringIdentity);
@@ -1152,6 +1152,8 @@ test("the stream cancels an early assistant response and waits for the complete 
     socket.message({ type: "conversation.item.input_audio_transcription.completed", transcript: "Neumann am Apparat, guten Tag." });
     socket.message({ type: "response.created" });
     socket.message({ type: "input_audio_buffer.speech_started", item_id: "part-one" });
+    assert.equal(socket.sent.some((event) => event.type === "response.cancel"), false);
+    await new Promise((resolve) => setTimeout(resolve, 220));
     assert.equal(socket.sent.some((event) => event.type === "response.cancel"), true);
     socket.message({ type: "response.done", response: { status: "cancelled" } });
     socket.message({ type: "input_audio_buffer.speech_stopped", item_id: "part-one" });
@@ -1166,6 +1168,21 @@ test("the stream cancels an early assistant response and waits for the complete 
   const final = requests.find((request) => request.summary && request.outcome);
   assert.ok(Array.isArray(final?.transcript));
   assert.ok(final.transcript.some((turn: { text: string }) => turn.text === "Unsere Kosten steigen. Aber ich möchte die Konditionen genau vergleichen."));
+});
+
+test("keeps the active assistant response for a short cough transcript", { timeout: 10_000 }, async () => {
+  await withRealtimeStream(async (socket) => {
+    socket.message({ type: "session.updated" });
+    socket.message({ type: "conversation.item.input_audio_transcription.completed", transcript: "Neumann am Apparat, guten Tag." });
+    socket.message({ type: "response.created" });
+    const responseCount = socket.sent.filter((event) => event.type === "response.create").length;
+    socket.message({ type: "input_audio_buffer.speech_started", item_id: "cough" });
+    socket.message({ type: "input_audio_buffer.speech_stopped", item_id: "cough" });
+    socket.message({ type: "conversation.item.input_audio_transcription.completed", item_id: "cough", transcript: "Husten." });
+    await settleStreamEvents();
+    assert.equal(socket.sent.some((event) => event.type === "response.cancel"), false);
+    assert.equal(socket.sent.filter((event) => event.type === "response.create").length, responseCount);
+  });
 });
 
 test("no time: Gloria asks once for a better time, takes it over and says goodbye without further questions", { timeout: 10_000 }, async () => {
@@ -1299,12 +1316,12 @@ test("PKV kurz names only the general appointment topic at reception", () => {
 test("the situational reaction instruction keeps controller facts out of the model's reaction", () => {
   const instruction = buildSituationalReactionInstruction(
     "Jedes Jahr ein bisschen mehr.",
-    "Damit die Entwicklung für Sie greifbar wird: Welchen monatlichen Beitrag zahlen Sie aktuell ungefähr?",
+    "Als grobe Marktorientierung nennt der PKV-Verband langfristige Anpassungen von etwa drei bis fünf Prozent pro Jahr; bei einzelnen Tarifen kann die Entwicklung abweichen. Damit ich Ihnen kein abstraktes Beispiel vorrechne: Wie hoch ist Ihr Monatsbeitrag ungefähr?",
   );
   assert.match(instruction, /Der Gesprächspartner hat gerade gesagt: "Jedes Jahr ein bisschen mehr\."/);
   assert.match(instruction, /ohne Floskeln/);
   assert.match(instruction, /beantworte sie stattdessen/);
-  assert.match(instruction, /Direkt im Anschluss sagt Gloria automatisch: "Damit die Entwicklung/);
+  assert.match(instruction, /Direkt im Anschluss sagt Gloria automatisch: "Als grobe Marktorientierung/);
   assert.match(instruction, /stelle selbst keine Frage und rufe kein Tool auf/);
 });
 
@@ -1386,9 +1403,9 @@ test("acknowledges annual PKV cost increases before asking for the monthly contr
     "Wie haben Sie die Entwicklung Ihrer Gesundheitskosten in den letzten Jahren wahrgenommen?",
     "Wir steigen jedes Jahr.",
   );
-  assert.equal(followup, "Damit die Entwicklung für Sie greifbar wird: Welchen monatlichen Beitrag zahlen Sie aktuell ungefähr?");
-  assert.doesNotMatch(followup || "", /höre ich|merken gerade viele/i, "the situational reaction in front replaces a canned lead-in");
-  assert.doesNotMatch(followup || "", /überspringen/i);
+  assert.equal(followup, "Als grobe Marktorientierung nennt der PKV-Verband langfristige Anpassungen von etwa drei bis fünf Prozent pro Jahr; bei einzelnen Tarifen kann die Entwicklung abweichen. Damit ich Ihnen kein abstraktes Beispiel vorrechne: Wie hoch ist Ihr Monatsbeitrag ungefähr?");
+  assert.match(followup || "", /Marktorientierung.*drei bis fünf Prozent.*kann die Entwicklung abweichen/s);
+  assert.match(followup || "", /Damit ich Ihnen kein abstraktes Beispiel vorrechne/);
   assert.equal(buildPkvCostIncreaseFollowup("Was kostet das?", "Die steigen jedes Jahr."), undefined);
 });
 
@@ -1493,7 +1510,7 @@ test("includes CRM master-data fields and custom facts in the actual call instru
 
 test("classifies unclear ASR fragments but keeps short German answers", () => {
   assert.equal(isLikelyNoiseTranscript("Good to"), true);
-  assert.equal(isLikelyNoiseTranscript("Mhm."), true);
+  assert.equal(isLikelyNoiseTranscript("Mhm."), false);
   assert.equal(isLikelyNoiseTranscript("Anlıyorum."), true);
   assert.equal(isLikelyNoiseTranscript("hera"), true);
   assert.equal(isLikelyNoiseTranscript("Ja."), false);
@@ -1540,7 +1557,7 @@ test("requires the contribution and exact projection before scheduling, not mere
     { role: "assistant", text: "Haben Sie Beitragserhöhungen bemerkt?", at: 1 },
     { role: "user", text: "Ja, die Beiträge steigen jedes Jahr.", at: 2 },
   ];
-  assert.equal(getRequiredContributionStep(ctx), "Damit die Entwicklung für Sie greifbar wird: Welchen monatlichen Beitrag zahlen Sie aktuell ungefähr für Ihre Gesundheitsversorgung?");
+  assert.equal(getRequiredContributionStep(ctx), "Als grobe Marktorientierung nennt der PKV-Verband langfristige Anpassungen von etwa drei bis fünf Prozent pro Jahr; bei einzelnen Tarifen kann die Entwicklung abweichen. Damit ich Ihnen kein abstraktes Beispiel vorrechne: Wie hoch ist Ihr Monatsbeitrag ungefähr?");
   assert.match(buildRealtimeInstructions(ctx), /VERBINDLICHER SCHRITT VOR KONZEPT UND TERMIN/);
   assert.match(buildRealtimeInstructions(ctx), /Biete nicht von dir aus an, die Beitragsangabe zu überspringen/);
   ctx.transcript.push(

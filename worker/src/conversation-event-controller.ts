@@ -12,6 +12,19 @@ export type ConversationEvent =
   | { type: "answer"; text: string };
 
 const LIST_NOUN = String.raw`(?:anruf|kontakt|kunden|adress|telefon)?(?:liste|datenbank|kartei|verteiler|datei)`;
+const NON_SPEECH_NOISE = /^(?:husten|hustet|räuspern|räuspert sich|tippen|tastatur(?:geräusch(?:e)?|klackern)?|klick(?:t|geräusch(?:e)?)?|hintergrundgeräusche|störgeräusche)[.!?]*$/i;
+
+function normalizeUnclearTranscript(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-zäöüßı0-9:?!.,\s-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function isNonSpeechNoiseTranscript(text: string): boolean {
+  return NON_SPEECH_NOISE.test(normalizeUnclearTranscript(text));
+}
 
 /** Data-deletion requests (GDPR Art. 17) – always also a do-not-call request. */
 export function isDataDeletionRequest(text: string): boolean {
@@ -31,13 +44,10 @@ export function isOptOutRequest(text: string): boolean {
 }
 
 export function isUnclearConversationText(text: string): boolean {
-  const normalized = text
-    .toLowerCase()
-    .replace(/[^a-zäöüßı0-9:?!.,\s-]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const normalized = normalizeUnclearTranscript(text);
   if (!normalized) return true;
-  if (/^(?:good to|does that|thank you much|i know|anlıyorum|어\?|aso|gute tag|tag|gutes|ich bin ab|hera|fariha|mhm|hmm|hm+|äh+|uh+|oh+|das)[.!?]*$/i.test(normalized)) return true;
+  if (NON_SPEECH_NOISE.test(normalized)) return true;
+  if (/^(?:good to|does that|thank you much|i know|anlıyorum|어\?|aso|gute tag|tag|gutes|ich bin ab|hera|fariha|hmm|hm+|äh+|uh+|oh+|das)[.!?]*$/i.test(normalized)) return true;
   return normalized.length <= 2 && !/^(?:ja|ne|nein|ok|jo|nö)$/i.test(normalized);
 }
 

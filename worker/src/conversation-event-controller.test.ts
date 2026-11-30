@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyConversationEvent, instructionForConversationEvent, isConversationEndingText } from "./conversation-event-controller.js";
+import { classifyConversationEvent, instructionForConversationEvent, isConversationEndingText, isNonSpeechNoiseTranscript } from "./conversation-event-controller.js";
 
 test("distinguishes a factual no from a clear conversation rejection", () => {
   assert.equal(classifyConversationEvent("Nein.").type, "answer");
@@ -146,9 +146,22 @@ test("provides a short, concrete reply guide for every objection type", () => {
 });
 
 test("keeps unclear fragments from changing the flow", () => {
-  const event = classifyConversationEvent("Mhm.");
+  const event = classifyConversationEvent("Äh.");
   assert.equal(event.type, "unclear");
   assert.match(instructionForConversationEvent(event), /keine Zustimmung/);
   assert.equal(classifyConversationEvent("Das.").type, "unclear");
   assert.equal(classifyConversationEvent("Das...").type, "unclear");
+});
+
+test("treats a clear backchannel as intelligible without treating it as consent", () => {
+  for (const text of ["Mhm.", "Aha."]) {
+    assert.equal(classifyConversationEvent(text).type, "answer", text);
+  }
+});
+
+test("recognizes explicit cough and keyboard transcripts as non-speech noise", () => {
+  for (const text of ["Husten.", "Räuspert sich.", "Tastaturgeräusche.", "Tippen.", "Klickgeräusche."]) {
+    assert.equal(isNonSpeechNoiseTranscript(text), true, text);
+  }
+  assert.equal(isNonSpeechNoiseTranscript("Ich tippe gerade."), false);
 });
