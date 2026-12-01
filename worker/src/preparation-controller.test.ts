@@ -142,7 +142,7 @@ test("completes configured closing questions after booking without reasking the 
   });
   let transition = beginPreparation(state, "Donnerstag um elf Uhr", turns);
   assert.equal(transition.state.stage, "awaiting_consent");
-  assert.match(transition.speechText || "", /freiwillige|Gesundheitsangaben/);
+  assert.match(transition.speechText || "", /Basisdaten.*Behandlungen oder Diagnosen/);
   const answers = ["Ja.", "Privat.", "Bei der Allianz versichert.", "12. Juli 1974", "Nein.", "Nein."];
   const questions: string[] = [];
   for (const answer of answers) {
@@ -275,8 +275,29 @@ test("asks for explicit consent when configured preparation questions include he
     preparationQuestions: "Gibt es bekannte Diagnosen?",
   }), "Montag um 10 Uhr", []);
 
-  assert.match(transition.speechText || "", /Gesundheitsangaben/);
-  assert.match(transition.speechText || "", /freiwillig/);
+  assert.match(transition.speechText || "", /Behandlungen oder Diagnosen/);
+  assert.match(transition.speechText || "", /Passt das\?/);
+});
+
+test("asks for treatment and diagnosis details after a bare yes", () => {
+  const state = createPreparationState({
+    topic: "Krankenversicherung",
+    preparationQuestions: "Gibt es aktuell laufende Behandlungen?\nGibt es bestehende Diagnosen?",
+  });
+  let transition = beginPreparation(state, "Montag um 10 Uhr", []);
+  transition = advancePreparation(transition.state, "Ja.", []);
+  assert.equal(transition.speechText, "Gibt es aktuell laufende Behandlungen?");
+
+  transition = advancePreparation(transition.state, "Ja.", []);
+  assert.equal(transition.speechText, "Um welche Behandlung geht es?");
+  transition = advancePreparation(transition.state, "Physiotherapie.", []);
+  assert.equal(transition.speechText, "Gibt es bestehende Diagnosen?");
+
+  transition = advancePreparation(transition.state, "Ja.", []);
+  assert.equal(transition.speechText, "Welche Diagnose wurde gestellt?");
+  transition = advancePreparation(transition.state, "Bluthochdruck.", []);
+  assert.equal(transition.state.stage, "awaiting_email");
+  assert.match(transition.speechText || "", /E-Mail-Adresse/);
 });
 
 test("skips an invalid preparation answer after three attempts", () => {

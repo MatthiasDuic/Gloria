@@ -179,7 +179,7 @@ const allDefaultScripts: ScriptConfig[] = [
     id: "skript-pkv",
     topic: "private Krankenversicherung",
     opener:
-      "Guten Tag, hier ist Gloria, die digitale Vertriebsassistentin der Agentur Duic Sprockhövel. Ich melde mich im Auftrag von Herrn Matthias Duic. Es geht um die Frage, wie sich Beiträge in der Krankenversicherung langfristig planbarer und stabiler aufstellen lassen.",
+      "Guten Tag, hier ist Gloria, die KI-Assistentin der Agentur Duic Sprockhövel. Ich rufe im Auftrag von Herrn Matthias Duic an. Als KI verspreche ich: Heute keine Weltherrschaft. Es geht um steigende Gesundheitskosten und darum, wie sie im Alter planbar bleiben. Passt es kurz?",
     discovery:
       "Wie stark spüren Sie die steigenden Beiträge bei sich – und erinnern Sie sich noch, mit welchem Beitrag Sie einmal gestartet sind?",
     objectionHandling:
@@ -189,19 +189,14 @@ const allDefaultScripts: ScriptConfig[] = [
     consentPrompt:
       'Bevor wir starten: Darf ich das Gespräch zu Schulungs- und Qualitätszwecken aufzeichnen? Bitte antworten Sie mit einem klaren "JA" oder "NEIN".',
     pkvHealthIntro:
-      "Damit wir den Termin optimal vorbereiten können, müssen wir kurz ein paar Basisinformationen abklären.",
+      "Zur Vorbereitung frage ich noch ein paar Basisdaten ab, auch zu Behandlungen oder Diagnosen. Passt das?",
     pkvHealthQuestions: [
-      "Darf ich bitte zuerst Ihr Geburtsdatum aufnehmen?",
-      "Könnten Sie mir bitte Ihre Körpergröße nennen?",
-      "Verraten Sie mir noch Ihr aktuelles Gewicht?",
+      "Sind Sie aktuell privat oder gesetzlich krankenversichert?",
       "Bei welchem Krankenversicherer sind Sie derzeit versichert?",
-      "Wie hoch ist Ihr derzeitiger Monatsbeitrag in der Krankenversicherung?",
-      "Gibt es aktuell laufende Behandlungen oder bekannte Diagnosen, die wir berücksichtigen sollten?",
-      "Nehmen Sie regelmäßig Medikamente ein, und wenn ja, welche?",
-      "Gab es in den letzten fünf Jahren stationäre Aufenthalte im Krankenhaus?",
-      "Gab es in den letzten zehn Jahren psychische Behandlungen?",
-      "Fehlen aktuell Zähne oder ist Zahnersatz geplant?",
-      "Bestehen bei Ihnen bekannte Allergien?",
+      "Wie hoch ist Ihr aktueller Monatsbeitrag?",
+      "Darf ich Ihr Geburtsdatum aufnehmen?",
+      "Gibt es aktuell laufende Behandlungen?",
+      "Gibt es bestehende Diagnosen, die wir berücksichtigen sollten?",
     ].join("\n"),
     knowledge: PKV_KNOWLEDGE,
     objectionResponses: PKV_OBJECTIONS,

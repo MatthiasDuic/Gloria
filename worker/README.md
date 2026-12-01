@@ -128,6 +128,7 @@ und vergibt eindeutige Ergebnisse wie `Anrufbeantworter` oder `Telefonmenü`.
 ```env
 OPENAI_REALTIME_MODEL=gpt-realtime-2.1
 OPENAI_REALTIME_REASONING_EFFORT=low
+OPENAI_REALTIME_VAD_EAGERNESS=high
 OPENAI_REALTIME_MAX_OUTPUT_TOKENS=220
 OPENAI_REALTIME_SILENCE_MS=350
 OPENAI_REALTIME_PREFIX_PADDING_MS=300
@@ -168,7 +169,9 @@ FALLBACK_TTS_ENABLED=true
   Auch bei **private Krankenversicherung** spricht Gloria am Empfang und
   beim Entscheider von Gesundheitskosten und unterstellt keinen Versicherungsstatus.
   Die Gesundheitsfragen bleiben freiwillige Vorbereitung nach erfolgreicher
-  Buchung und ausdrücklicher Zustimmung. Der längere Gesprächsablauf bleibt verfügbar.
+  Buchung und ausdrücklicher Zustimmung; ein Ja zu Behandlungen oder Diagnosen
+  löst eine kurze Rückfrage nach dem konkreten Detail aus. Ziel ist ein knappes
+  Gespräch von höchstens fünf Minuten. Der längere Gesprächsablauf bleibt verfügbar.
 - Beim Erstkontakt nennt Gloria ihre KI-Rolle und den tatsächlichen Anlass.
   Sie stellt beim Empfang eine kurze Weiterleitungsfrage und beim Entscheider
   eine Zeitfrage. Nach der Frage wartet sie auf eine Antwort.

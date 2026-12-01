@@ -1066,7 +1066,7 @@ test("opens with a short topic and one time question, without a pitch", () => {
     topic: "private Krankenversicherung",
     callObjective: "Es geht um die Beitragsentwicklung in der Gesundheitsversorgung. Den heutigen Beitrag erfragen.",
   });
-  assert.equal(pkv, "Ich halte es kurz – Gesundheitskosten sind schon trocken genug, da muss mein Anruf nicht auch noch lang sein: Es geht um steigende Gesundheitskosten und darum, wie sie im Alter planbar bleiben. Passt es kurz?");
+  assert.equal(pkv, "Als KI verspreche ich: Heute keine Weltherrschaft. Es geht um steigende Gesundheitskosten und darum, wie sie im Alter planbar bleiben. Passt es kurz?");
   assert.match(buildDecisionMakerTopicQuestion({ ownerRealName: "Frau Anna Muster", topic: "Recruiting", receptionTopicReason: "Frage zum Thema Personalbedarf." }),
     /Ich rufe zum Thema Personalbedarf an\. Passt es kurz\?$/);
   assert.match(buildDecisionMakerTopicQuestion({ ownerRealName: "Matthias Duic", topic: "Recruiting" }),
@@ -1093,7 +1093,7 @@ test("an interrupted opening reports only the heard part and keeps the topic pen
     topic: "private Krankenversicherung",
     callObjective: "Es geht um die Beitragsentwicklung in der Gesundheitsversorgung.",
   });
-  const topic = "Ich halte es kurz – Gesundheitskosten sind schon trocken genug, da muss mein Anruf nicht auch noch lang sein: Es geht um steigende Gesundheitskosten und darum, wie sie im Alter planbar bleiben. Passt es kurz?";
+  const topic = "Als KI verspreche ich: Heute keine Weltherrschaft. Es geht um steigende Gesundheitskosten und darum, wie sie im Alter planbar bleiben. Passt es kurz?";
 
   const duringIdentity = planInterruptedOpening(opening, 4_000);
   assert.ok(duringIdentity);
@@ -1136,7 +1136,7 @@ test("a human greeting immediately releases the queue and cancels its timeout", 
       assert.equal(socket.sent.filter((event) => event.type === "response.create").length, 1);
       const updates = socket.sent.filter((event) => event.type === "session.update");
       const last = updates.at(-1) as { session: { audio: { input: { turn_detection: object } } } };
-      assert.deepEqual(last.session.audio.input.turn_detection, { type: "semantic_vad", eagerness: "medium", create_response: false, interrupt_response: false });
+      assert.deepEqual(last.session.audio.input.turn_detection, { type: "semantic_vad", eagerness: "high", create_response: false, interrupt_response: false });
       t.mock.timers.tick(2000);
       await settleStreamEvents();
       assert.equal(hangups.length, 0);
@@ -1362,6 +1362,7 @@ test("the neutral healthcare wording takes precedence at reception and with the 
   assert.match(instructions, /Es geht um die Entwicklung der Gesundheitskosten bis zum Ruhestand/);
   assert.match(instructions, /am Empfang, beim Entscheider und bei Rückfragen ausschließlich „Gesundheitskosten“/);
   assert.match(instructions, /auch bei abweichenden Angaben, Beispielen oder Formulierungen im Auftrag, Leitfaden und Rückrufkontext/);
+  assert.match(instructions, /höchstens fünf Minuten/);
 });
 
 test("renamed personal campaign copies retain their source's healthcare rules", () => {

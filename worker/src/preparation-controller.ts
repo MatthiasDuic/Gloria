@@ -87,6 +87,7 @@ export type PreparationState = {
   stage: PreparationStage;
   questions: string[];
   currentQuestionIndex?: number;
+  followUpQuestion?: string;
   consentRetryCount?: number;
   questionRetryCount?: number;
   emailRetryCount?: number;
@@ -136,7 +137,7 @@ function asksSensitiveInformation(questions: string[]): boolean {
 
 function preparationConsentQuestion(state: PreparationState): string {
   return asksSensitiveInformation(state.questions)
-    ? "Für die freiwillige Vorbereitung würde ich Ihnen auch einige persönliche Angaben stellen, darunter Gesundheitsangaben. Sie können jede Frage überspringen. Ist das für Sie in Ordnung?"
+    ? "Zur Vorbereitung frage ich noch ein paar Basisdaten ab, auch zu Behandlungen oder Diagnosen. Passt das?"
     : "Für die freiwillige Vorbereitung würde ich Ihnen noch einige kurze Fragen stellen. Ist das für Sie in Ordnung?";
 }
 
@@ -211,6 +212,14 @@ function isAnswerPlausible(question: string, text: string): boolean {
   if (/behandlung|diagnos/i.test(question)) return /\b(?:ja|nein|nö|keine?|nicht)\b/i.test(normalized);
   return normalized.length >= 3;
 }
+
+function healthDetailFollowUp(question: string, answer: string): string | undefined {
+  if (!/^(?:ja|j[aä]|genau|stimmt)[.!?]*$/i.test(answer.trim())) return undefined;
+  if (/behandlung/i.test(question)) return "Um welche Behandlung geht es?";
+  if (/diagnos/i.test(question)) return "Welche Diagnose wurde gestellt?";
+  return undefined;
+}
+
 export function beginPreparation(
   initialState: PreparationState,
   confirmedSlotPhrase: string,
@@ -312,19 +321,34 @@ export function advancePreparation(
   }
 
   if (state.stage === "asking") {
-    if (/^(?:lieber nicht|keine zeit|nicht jetzt|möchte ich nicht(?:s)? beantworten|das möchte ich nicht|will ich nicht)\b/i.test(userText.trim())) {
+    if (/^(?:lieber nicht|keine zeit|nicht jetzt|möchte ich nicht(?:s)? beantworten|das möchte ich nicht|will ich nicht|überspringen|ueberspringen|weiter|keine angabe)\b/i.test(userText.trim())) {
       const next = nextUnansweredQuestion(state, turns, (state.currentQuestionIndex ?? -1) + 1);
       if (next) {
         return {
-          state: { ...state, currentQuestionIndex: next.index, questionRetryCount: 0 },
+          state: { ...state, currentQuestionIndex: next.index, followUpQuestion: undefined, questionRetryCount: 0 },
           instruction: `Akzeptiere die Absage freundlich in höchstens einem kurzen Satz. Stelle danach ausschließlich diese eine nächste Frage: "${next.question}".`,
           speechText: `In Ordnung. ${next.question}`,
         };
       }
       return {
-        state: { ...state, stage: "awaiting_email", currentQuestionIndex: undefined },
+        state: { ...state, stage: "awaiting_email", currentQuestionIndex: undefined, followUpQuestion: undefined },
         instruction: `Akzeptiere das Nein ohne Nachfassen. Sage exakt: '${advisor} klärt die offenen Punkte dann gern persönlich mit Ihnen im Termin. ${emailQuestion}'`,
         speechText: `${advisor} klärt die offenen Punkte dann gern persönlich mit Ihnen im Termin. ${emailQuestion}`,
+      };
+    }
+    if (state.followUpQuestion) {
+      const next = nextUnansweredQuestion(state, turns, (state.currentQuestionIndex ?? -1) + 1);
+      if (next) {
+        return {
+          state: { ...state, currentQuestionIndex: next.index, followUpQuestion: undefined, questionRetryCount: 0 },
+          instruction: `Stelle ausschließlich diese eine Vorbereitungsfrage: "${next.question}". Warte danach vollständig auf die Antwort.`,
+          speechText: next.question,
+        };
+      }
+      return {
+        state: { ...state, stage: "awaiting_email", currentQuestionIndex: undefined, followUpQuestion: undefined },
+        instruction: `Die Vorbereitungsfragen sind vollständig. Sage danach exakt: '${emailQuestion}' Stelle keine weitere Frage.`,
+        speechText: emailQuestion,
       };
     }
     const currentQuestion = state.questions[state.currentQuestionIndex ?? -1];
@@ -356,6 +380,14 @@ export function advancePreparation(
         state: { ...state, questionRetryCount: retries },
         instruction: `Die Antwort passt noch nicht eindeutig zur Frage. Stelle ausschließlich dieselbe Vorbereitungsfrage noch einmal, ohne dich zu bedanken: "${currentQuestion}"`,
         speechText: currentQuestion,
+      };
+    }
+    const followUpQuestion = currentQuestion ? healthDetailFollowUp(currentQuestion, userText) : undefined;
+    if (followUpQuestion) {
+      return {
+        state: { ...state, followUpQuestion, questionRetryCount: 0 },
+        instruction: `Frage bei der bestätigten Angabe kurz nach dem konkreten Detail: "${followUpQuestion}".`,
+        speechText: followUpQuestion,
       };
     }
     const next = nextUnansweredQuestion(state, turns, (state.currentQuestionIndex ?? -1) + 1);
