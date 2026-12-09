@@ -2186,7 +2186,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         .map(migrateLegacyLeadOffer)
         .filter((offer) => !currentOfferIds.has(offer.id)),
     ]);
-    setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "" });
+    setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "", insurer: "", notes: "" });
     setNewOfferDraft({
       category: "", label: "", premium: "", paymentMethod: "monatlich", valuationSum: "",
       expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "", status: "open",
