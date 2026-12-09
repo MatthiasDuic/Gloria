@@ -417,6 +417,10 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "",
     status: "open" as "open" | "accepted" | "rejected",
   });
+  const [showProductModal, setShowProductModal] = useState(false);
+  const [showOfferModal, setShowOfferModal] = useState(false);
+  const [editingProductIndex, setEditingProductIndex] = useState<number | null>(null);
+  const [editingOfferIndex, setEditingOfferIndex] = useState<number | null>(null);
   const [leadTaskAssignee, setLeadTaskAssignee] = useState<"user" | "gloria">("user");
   const [leadTaskTitleDraft, setLeadTaskTitleDraft] = useState("");
   const [leadTaskDueAtDraft, setLeadTaskDueAtDraft] = useState("");
@@ -2738,96 +2742,180 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
 
               <div className="detail-section" hidden={detailTab !== "products"}>
                 <section className="crm-related-data">
-                  <h4>Bestehende Produkte</h4>
-                  <p className="subtle">Hier stehen bereits laufende oder abgeschlossene Verträge. Der Gesamtbeitrag wird auf ein Jahr hochgerechnet.</p>
-                  {productDrafts.length === 0 ? <p className="subtle">Noch keine Produkte hinterlegt.</p> : null}
-                  {productDrafts.map((product, index) => {
-                    const annualContribution = calculateAnnualContribution(product.premium, product.paymentMethod);
-                    return (
-                      <div className="add-customer-grid top-gap" key={product.id}>
-                        <label>Produktkategorie<input className="input" value={product.category} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))} /></label>
-                        <label>Produktname<input className="input" value={product.label} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} /></label>
-                        <label>Vertragsnummer<input className="input" value={product.contractNumber || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, contractNumber: event.target.value } : item))} /></label>
-                        <label>Beitrag (€)<input className="input" inputMode="decimal" value={product.premium || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, premium: event.target.value } : item))} /></label>
-                        <label>Zahlungsweise<select className="input" value={product.paymentMethod || "monatlich"} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, paymentMethod: event.target.value } : item))}>
-                          {!PAYMENT_FREQUENCIES.some((frequency) => frequency.value === product.paymentMethod) && product.paymentMethod ? <option value={product.paymentMethod}>{product.paymentMethod}</option> : null}
-                          {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
-                        </select></label>
-                        <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(annualContribution)}</div>
-                        <label>Beginn<input className="input" type="date" value={product.startDate || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, startDate: event.target.value || undefined } : item))} /></label>
-                        <label>Ablauf<input className="input" type="date" value={product.endDate || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, endDate: event.target.value || undefined } : item))} /></label>
-                        <button className="btn-small danger" onClick={() => setProductDrafts((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Entfernen</button>
-                      </div>
-                    );
-                  })}
-                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveProducts}>Produkte speichern</button></div>
-                  <h4 className="top-gap">Produkt hinzufügen</h4>
-                  <div className="add-customer-grid">
-                    <label>Produktkategorie *<input className="input" value={newProductDraft.category} onChange={(event) => setNewProductDraft((current) => ({ ...current, category: event.target.value }))} /></label>
-                    <label>Produktname *<input className="input" value={newProductDraft.label} onChange={(event) => setNewProductDraft((current) => ({ ...current, label: event.target.value }))} /></label>
-                    <label>Vertragsnummer<input className="input" value={newProductDraft.contractNumber} onChange={(event) => setNewProductDraft((current) => ({ ...current, contractNumber: event.target.value }))} /></label>
-                    <label>Beitrag (€) *<input className="input" inputMode="decimal" value={newProductDraft.premium} onChange={(event) => setNewProductDraft((current) => ({ ...current, premium: event.target.value }))} /></label>
-                    <label>Zahlungsweise *<select className="input" value={newProductDraft.paymentMethod} onChange={(event) => setNewProductDraft((current) => ({ ...current, paymentMethod: event.target.value }))}>
-                      {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
-                    </select></label>
-                    <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(calculateAnnualContribution(newProductDraft.premium, newProductDraft.paymentMethod))}</div>
-                    <label>Beginn<input className="input" type="date" value={newProductDraft.startDate} onChange={(event) => setNewProductDraft((current) => ({ ...current, startDate: event.target.value }))} /></label>
-                    <label>Ablauf<input className="input" type="date" value={newProductDraft.endDate} onChange={(event) => setNewProductDraft((current) => ({ ...current, endDate: event.target.value }))} /></label>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+                    <div>
+                      <h4>Bestehende Produkte</h4>
+                      <p className="subtle">Hier stehen bereits laufende oder abgeschlossene Verträge. Der Gesamtbeitrag wird auf ein Jahr hochgerechnet.</p>
+                    </div>
+                    <button className="btn" disabled={busy} onClick={() => { setEditingProductIndex(null); setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "" }); setShowProductModal(true); }}>+ Produkt hinzufügen</button>
                   </div>
-                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleAddProduct}>Produkt hinzufügen</button></div>
+                  
+                  {productDrafts.length === 0 ? (
+                    <p className="subtle">Noch keine Produkte hinterlegt.</p>
+                  ) : (
+                    <div className="products-table-container">
+                      <table className="products-table">
+                        <thead>
+                          <tr>
+                            <th>Kategorie</th>
+                            <th>Produktname</th>
+                            <th>Vertragsnr.</th>
+                            <th>Beitrag</th>
+                            <th>Zahlungsweise</th>
+                            <th>Jahrliche</th>
+                            <th>Beginn</th>
+                            <th>Ablauf</th>
+                            <th style={{ width: "120px" }}>Aktionen</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {productDrafts.map((product, index) => {
+                            const annualContribution = calculateAnnualContribution(product.premium, product.paymentMethod);
+                            return (
+                              <tr key={product.id}>
+                                <td>{product.category}</td>
+                                <td><strong>{product.label}</strong></td>
+                                <td>{product.contractNumber || "—"}</td>
+                                <td>{product.premium ? formatCurrencyEUR(parseFloat(product.premium)) : "—"}</td>
+                                <td>{PAYMENT_FREQUENCIES.find((f) => f.value === product.paymentMethod)?.label || product.paymentMethod}</td>
+                                <td><strong>{formatCurrencyEUR(annualContribution)}</strong></td>
+                                <td>{product.startDate || "—"}</td>
+                                <td>{product.endDate || "—"}</td>
+                                <td>
+                                  <div style={{ display: "flex", gap: "0.5rem" }}>
+                                    <button className="btn-small" onClick={() => { setEditingProductIndex(index); setShowProductModal(true); }}>✎</button>
+                                    <button className="btn-small danger" onClick={() => setProductDrafts((current) => current.filter((_, itemIndex) => itemIndex !== index))}>⊘</button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveProducts}>Produkte speichern</button></div>
                 </section>
 
-                <section className="crm-related-data top-gap">
-                  <h4>Angebote</h4>
-                  <p className="subtle">Wird ein Angebot als policiert markiert, wird daraus automatisch ein bestehendes Produkt. Das Angebot bleibt hier als Verlauf erhalten.</p>
-                  {offerDrafts.length === 0 ? <p className="subtle">Noch keine Angebote hinterlegt.</p> : null}
-                  {offerDrafts.map((offer, index) => {
-                    const locked = Boolean(offer.convertedProductId);
-                    const hasValuationSum = offer.category.toLocaleLowerCase().includes("vorsorge");
-                    const annualContribution = calculateAnnualContribution(offer.premium, offer.paymentMethod);
-                    return (
-                      <div className="add-customer-grid top-gap" key={offer.id}>
-                        <label>Produktkategorie<input className="input" disabled={locked} value={offer.category} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))} /></label>
-                        <label>Produktname<input className="input" disabled={locked} value={offer.label} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} /></label>
-                        <label>Beitrag (€)<input className="input" inputMode="decimal" disabled={locked} value={offer.premium || ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, premium: event.target.value || undefined } : item))} /></label>
-                        <label>Zahlungsweise<select className="input" disabled={locked} value={offer.paymentMethod || "monatlich"} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, paymentMethod: event.target.value } : item))}>
-                          {!PAYMENT_FREQUENCIES.some((frequency) => frequency.value === offer.paymentMethod) && offer.paymentMethod ? <option value={offer.paymentMethod}>{offer.paymentMethod}</option> : null}
-                          {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
-                        </select></label>
-                        <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(annualContribution)}</div>
-                        {hasValuationSum ? <label>Wertungssumme (€) *<input className="input" inputMode="decimal" disabled={locked} value={offer.valuationSum || ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, valuationSum: event.target.value || undefined } : item))} /></label> : null}
-                        <label>Erwartete Einheiten<input className="input" type="number" min="0" step="1" disabled={locked} value={offer.expectedUnits ?? ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, expectedUnits: event.target.value === "" ? undefined : Number(event.target.value) } : item))} /></label>
-                        <label>Erwartete Provision (€)<input className="input" type="number" min="0" step="0.01" disabled={locked} value={offer.expectedCommissionEUR ?? ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, expectedCommissionEUR: event.target.value === "" ? undefined : Number(event.target.value) } : item))} /></label>
-                        <label>Beginn<input className="input" type="date" disabled={locked} value={offer.startDate || ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, startDate: event.target.value || undefined } : item))} /></label>
-                        <label>Ablauf<input className="input" type="date" disabled={locked} value={offer.endDate || ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, endDate: event.target.value || undefined } : item))} /></label>
-                        <label>Angebotsstatus<select className="input" disabled={locked} value={offer.status} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, status: event.target.value as LeadOfferDetail["status"] } : item))}>
-                          <option value="open">Offen</option><option value="accepted">Angenommen</option>{offer.status === "accepted" || offer.status === "policied" ? <option value="policied">Policiert</option> : null}<option value="rejected">Abgelehnt</option>
-                        </select></label>
-                        {locked ? <p className="subtle">Policiert und als Produkt übernommen. Das Angebot bleibt als Verlauf erhalten.</p> : <button className="btn-small danger" onClick={() => setOfferDrafts((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Entfernen</button>}
+                {showProductModal && (
+                  <div className="modal-overlay">
+                    <div className="modal-content">
+                      <div className="modal-header">
+                        <h3>{editingProductIndex !== null ? "Produkt bearbeiten" : "Produkt hinzufügen"}</h3>
+                        <button className="modal-close" onClick={() => setShowProductModal(false)}>✕</button>
                       </div>
-                    );
-                  })}
-                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveOffers}>Angebote speichern</button></div>
-                  <h4 className="top-gap">Angebot hinzufügen</h4>
-                  <div className="add-customer-grid">
-                    <label>Produktkategorie *<input className="input" value={newOfferDraft.category} onChange={(event) => setNewOfferDraft((current) => ({ ...current, category: event.target.value }))} /></label>
-                    <label>Produktname *<input className="input" value={newOfferDraft.label} onChange={(event) => setNewOfferDraft((current) => ({ ...current, label: event.target.value }))} /></label>
-                    <label>Beitrag (€)<input className="input" inputMode="decimal" value={newOfferDraft.premium} onChange={(event) => setNewOfferDraft((current) => ({ ...current, premium: event.target.value }))} /></label>
-                    <label>Zahlungsweise<select className="input" value={newOfferDraft.paymentMethod} onChange={(event) => setNewOfferDraft((current) => ({ ...current, paymentMethod: event.target.value }))}>
-                      {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
-                    </select></label>
-                    <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(calculateAnnualContribution(newOfferDraft.premium, newOfferDraft.paymentMethod))}</div>
-                    {newOfferDraft.category.toLocaleLowerCase().includes("vorsorge") ? <label>Wertungssumme (€) *<input className="input" inputMode="decimal" value={newOfferDraft.valuationSum} onChange={(event) => setNewOfferDraft((current) => ({ ...current, valuationSum: event.target.value }))} /></label> : null}
-                    <label>Erwartete Einheiten<input className="input" type="number" min="0" step="1" value={newOfferDraft.expectedUnits} onChange={(event) => setNewOfferDraft((current) => ({ ...current, expectedUnits: event.target.value }))} /></label>
-                    <label>Erwartete Provision (€)<input className="input" type="number" min="0" step="0.01" value={newOfferDraft.expectedCommissionEUR} onChange={(event) => setNewOfferDraft((current) => ({ ...current, expectedCommissionEUR: event.target.value }))} /></label>
-                    <label>Beginn<input className="input" type="date" value={newOfferDraft.startDate} onChange={(event) => setNewOfferDraft((current) => ({ ...current, startDate: event.target.value }))} /></label>
-                    <label>Ablauf<input className="input" type="date" value={newOfferDraft.endDate} onChange={(event) => setNewOfferDraft((current) => ({ ...current, endDate: event.target.value }))} /></label>
-                    <label>Angebotsstatus<select className="input" value={newOfferDraft.status} onChange={(event) => setNewOfferDraft((current) => ({ ...current, status: event.target.value as "open" | "accepted" | "rejected" }))}>
-                      <option value="open">Offen</option><option value="accepted">Angenommen</option><option value="rejected">Abgelehnt</option>
-                    </select></label>
+                      <div className="modal-body">
+                        <div className="add-customer-grid">
+                          <label>Produktkategorie *<input className="input" value={editingProductIndex !== null ? productDrafts[editingProductIndex]?.category ?? "" : newProductDraft.category} onChange={(event) => editingProductIndex !== null ? setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === editingProductIndex ? { ...item, category: event.target.value } : item)) : setNewProductDraft((current) => ({ ...current, category: event.target.value }))} /></label>
+                          <label>Produktname *<input className="input" value={editingProductIndex !== null ? productDrafts[editingProductIndex]?.label ?? "" : newProductDraft.label} onChange={(event) => editingProductIndex !== null ? setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === editingProductIndex ? { ...item, label: event.target.value } : item)) : setNewProductDraft((current) => ({ ...current, label: event.target.value }))} /></label>
+                          <label>Vertragsnummer<input className="input" value={editingProductIndex !== null ? productDrafts[editingProductIndex]?.contractNumber ?? "" : newProductDraft.contractNumber} onChange={(event) => editingProductIndex !== null ? setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === editingProductIndex ? { ...item, contractNumber: event.target.value } : item)) : setNewProductDraft((current) => ({ ...current, contractNumber: event.target.value }))} /></label>
+                          <label>Beitrag (€) *<input className="input" inputMode="decimal" value={editingProductIndex !== null ? productDrafts[editingProductIndex]?.premium ?? "" : newProductDraft.premium} onChange={(event) => editingProductIndex !== null ? setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === editingProductIndex ? { ...item, premium: event.target.value } : item)) : setNewProductDraft((current) => ({ ...current, premium: event.target.value }))} /></label>
+                          <label>Zahlungsweise *<select className="input" value={editingProductIndex !== null ? productDrafts[editingProductIndex]?.paymentMethod ?? "monatlich" : newProductDraft.paymentMethod} onChange={(event) => editingProductIndex !== null ? setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === editingProductIndex ? { ...item, paymentMethod: event.target.value } : item)) : setNewProductDraft((current) => ({ ...current, paymentMethod: event.target.value }))}>
+                            {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
+                          </select></label>
+                          <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(calculateAnnualContribution(editingProductIndex !== null ? productDrafts[editingProductIndex]?.premium ?? "" : newProductDraft.premium, editingProductIndex !== null ? productDrafts[editingProductIndex]?.paymentMethod ?? "monatlich" : newProductDraft.paymentMethod))}</div>
+                          <label>Beginn<input className="input" type="date" value={editingProductIndex !== null ? productDrafts[editingProductIndex]?.startDate ?? "" : newProductDraft.startDate} onChange={(event) => editingProductIndex !== null ? setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === editingProductIndex ? { ...item, startDate: event.target.value || undefined } : item)) : setNewProductDraft((current) => ({ ...current, startDate: event.target.value }))} /></label>
+                          <label>Ablauf<input className="input" type="date" value={editingProductIndex !== null ? productDrafts[editingProductIndex]?.endDate ?? "" : newProductDraft.endDate} onChange={(event) => editingProductIndex !== null ? setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === editingProductIndex ? { ...item, endDate: event.target.value || undefined } : item)) : setNewProductDraft((current) => ({ ...current, endDate: event.target.value }))} /></label>
+                        </div>
+                      </div>
+                      <div className="modal-footer">
+                        <button className="btn ghost" onClick={() => setShowProductModal(false)}>Abbrechen</button>
+                        <button className="btn" disabled={busy || (!editingProductIndex && !newProductDraft.category) || (!editingProductIndex && !newProductDraft.label) || (!editingProductIndex && !newProductDraft.premium) || (!editingProductIndex && !newProductDraft.paymentMethod)} onClick={editingProductIndex !== null ? () => setShowProductModal(false) : handleAddProduct}>{editingProductIndex !== null ? "Fertig" : "Hinzufügen"}</button>
+                      </div>
+                    </div>
                   </div>
-                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleAddOffer}>Angebot hinzufügen</button></div>
+                )}
+              </div>
+
+                <section className="crm-related-data top-gap">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+                    <div>
+                      <h4>Angebote</h4>
+                      <p className="subtle">Wird ein Angebot als policiert markiert, wird daraus automatisch ein bestehendes Produkt. Das Angebot bleibt hier als Verlauf erhalten.</p>
+                    </div>
+                    <button className="btn" disabled={busy} onClick={() => { setEditingOfferIndex(null); setNewOfferDraft({ category: "", label: "", premium: "", paymentMethod: "monatlich", valuationSum: "", expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "", status: "open" as "open" | "accepted" | "rejected" }); setShowOfferModal(true); }}>+ Angebot hinzufügen</button>
+                  </div>
+
+                  {offerDrafts.length === 0 ? (
+                    <p className="subtle">Noch keine Angebote hinterlegt.</p>
+                  ) : (
+                    <div className="products-table-container">
+                      <table className="products-table">
+                        <thead>
+                          <tr>
+                            <th>Kategorie</th>
+                            <th>Produktname</th>
+                            <th>Beitrag</th>
+                            <th>Zahlungsweise</th>
+                            <th>Jahrliche</th>
+                            <th>Status</th>
+                            <th style={{ width: "120px" }}>Aktionen</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {offerDrafts.map((offer, index) => {
+                            const locked = Boolean(offer.convertedProductId);
+                            const annualContribution = calculateAnnualContribution(offer.premium, offer.paymentMethod);
+                            return (
+                              <tr key={offer.id}>
+                                <td>{offer.category}</td>
+                                <td><strong>{offer.label}</strong></td>
+                                <td>{offer.premium ? formatCurrencyEUR(parseFloat(offer.premium)) : "—"}</td>
+                                <td>{PAYMENT_FREQUENCIES.find((f) => f.value === offer.paymentMethod)?.label || offer.paymentMethod}</td>
+                                <td><strong>{formatCurrencyEUR(annualContribution)}</strong></td>
+                                <td><span className={`status-badge ${offer.status}`}>{offer.status === "open" ? "Offen" : offer.status === "accepted" ? "Angenommen" : offer.status === "policied" ? "Policiert" : "Abgelehnt"}</span></td>
+                                <td>
+                                  <div style={{ display: "flex", gap: "0.5rem" }}>
+                                    <button className="btn-small" disabled={locked} onClick={() => { setEditingOfferIndex(index); setShowOfferModal(true); }}>✎</button>
+                                    <button className="btn-small danger" disabled={locked} onClick={() => setOfferDrafts((current) => current.filter((_, itemIndex) => itemIndex !== index))}>⊘</button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveOffers}>Angebote speichern</button></div>
                 </section>
+
+                {showOfferModal && (
+                  <div className="modal-overlay">
+                    <div className="modal-content">
+                      <div className="modal-header">
+                        <h3>{editingOfferIndex !== null ? "Angebot bearbeiten" : "Angebot hinzufügen"}</h3>
+                        <button className="modal-close" onClick={() => setShowOfferModal(false)}>✕</button>
+                      </div>
+                      <div className="modal-body">
+                        <div className="add-customer-grid">
+                          <label>Produktkategorie *<input className="input" value={editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.category ?? "" : newOfferDraft.category} onChange={(event) => editingOfferIndex !== null ? setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === editingOfferIndex ? { ...item, category: event.target.value } : item)) : setNewOfferDraft((current) => ({ ...current, category: event.target.value }))} /></label>
+                          <label>Produktname *<input className="input" value={editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.label ?? "" : newOfferDraft.label} onChange={(event) => editingOfferIndex !== null ? setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === editingOfferIndex ? { ...item, label: event.target.value } : item)) : setNewOfferDraft((current) => ({ ...current, label: event.target.value }))} /></label>
+                          <label>Beitrag (€)<input className="input" inputMode="decimal" value={editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.premium ?? "" : newOfferDraft.premium} onChange={(event) => editingOfferIndex !== null ? setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === editingOfferIndex ? { ...item, premium: event.target.value || undefined } : item)) : setNewOfferDraft((current) => ({ ...current, premium: event.target.value }))} /></label>
+                          <label>Zahlungsweise *<select className="input" value={editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.paymentMethod ?? "monatlich" : newOfferDraft.paymentMethod} onChange={(event) => editingOfferIndex !== null ? setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === editingOfferIndex ? { ...item, paymentMethod: event.target.value } : item)) : setNewOfferDraft((current) => ({ ...current, paymentMethod: event.target.value }))}>
+                            {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
+                          </select></label>
+                          <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(calculateAnnualContribution(editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.premium ?? "" : newOfferDraft.premium, editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.paymentMethod ?? "monatlich" : newOfferDraft.paymentMethod))}</div>
+                          {(editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.category : newOfferDraft.category).toLocaleLowerCase().includes("vorsorge") ? <label>Wertungssumme (€) *<input className="input" inputMode="decimal" value={editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.valuationSum ?? "" : newOfferDraft.valuationSum} onChange={(event) => editingOfferIndex !== null ? setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === editingOfferIndex ? { ...item, valuationSum: event.target.value || undefined } : item)) : setNewOfferDraft((current) => ({ ...current, valuationSum: event.target.value }))} /></label> : null}
+                          <label>Erwartete Einheiten<input className="input" type="number" min="0" step="1" value={editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.expectedUnits ?? "" : newOfferDraft.expectedUnits} onChange={(event) => editingOfferIndex !== null ? setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === editingOfferIndex ? { ...item, expectedUnits: event.target.value === "" ? undefined : Number(event.target.value) } : item)) : setNewOfferDraft((current) => ({ ...current, expectedUnits: event.target.value }))} /></label>
+                          <label>Erwartete Provision (€)<input className="input" type="number" min="0" step="0.01" value={editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.expectedCommissionEUR ?? "" : newOfferDraft.expectedCommissionEUR} onChange={(event) => editingOfferIndex !== null ? setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === editingOfferIndex ? { ...item, expectedCommissionEUR: event.target.value === "" ? undefined : Number(event.target.value) } : item)) : setNewOfferDraft((current) => ({ ...current, expectedCommissionEUR: event.target.value }))} /></label>
+                          <label>Beginn<input className="input" type="date" value={editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.startDate ?? "" : newOfferDraft.startDate} onChange={(event) => editingOfferIndex !== null ? setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === editingOfferIndex ? { ...item, startDate: event.target.value || undefined } : item)) : setNewOfferDraft((current) => ({ ...current, startDate: event.target.value }))} /></label>
+                          <label>Ablauf<input className="input" type="date" value={editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.endDate ?? "" : newOfferDraft.endDate} onChange={(event) => editingOfferIndex !== null ? setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === editingOfferIndex ? { ...item, endDate: event.target.value || undefined } : item)) : setNewOfferDraft((current) => ({ ...current, endDate: event.target.value }))} /></label>
+                          <label>Angebotsstatus<select className="input" value={editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.status ?? "open" : newOfferDraft.status} onChange={(event) => editingOfferIndex !== null ? setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === editingOfferIndex ? { ...item, status: event.target.value as LeadOfferDetail["status"] } : item)) : setNewOfferDraft((current) => ({ ...current, status: event.target.value as "open" | "accepted" | "rejected" }))}>
+                            <option value="open">Offen</option>
+                            <option value="accepted">Angenommen</option>
+                            {(editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.status : newOfferDraft.status) === "accepted" || (editingOfferIndex !== null ? offerDrafts[editingOfferIndex]?.status : newOfferDraft.status) === "policied" ? <option value="policied">Policiert</option> : null}
+                            <option value="rejected">Abgelehnt</option>
+                          </select></label>
+                        </div>
+                      </div>
+                      <div className="modal-footer">
+                        <button className="btn ghost" onClick={() => setShowOfferModal(false)}>Abbrechen</button>
+                        <button className="btn" disabled={busy || (!editingOfferIndex && !newOfferDraft.category) || (!editingOfferIndex && !newOfferDraft.label)} onClick={editingOfferIndex !== null ? () => setShowOfferModal(false) : handleAddOffer}>{editingOfferIndex !== null ? "Fertig" : "Hinzufügen"}</button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="detail-section" hidden={detailTab !== "history"}>
@@ -4747,6 +4835,30 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         .gloria-crm .firm-list-progress { display: grid; grid-template-columns: minmax(160px,1fr) auto; align-items: center; gap: 0.65rem; margin-top: 0.8rem; color: #60748a; font-size: 0.73rem; }
         .gloria-crm .firm-list-progress .campaign-progress { margin: 0; }
         .gloria-crm .detail-actions-row { gap: 0.75rem; }
+        
+        /* Products & Offers Table Styles */
+        .gloria-crm .products-table-container { overflow-x: auto; border: 1px solid #dfe7f0; border-radius: 10px; background: white; }
+        .gloria-crm .products-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+        .gloria-crm .products-table th { background: #f7f9fc; color: #61748a; padding: 0.75rem 1rem; text-align: left; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid #dfe7f0; font-weight: 600; }
+        .gloria-crm .products-table td { padding: 0.9rem 1rem; border-bottom: 1px solid #e8eff8; }
+        .gloria-crm .products-table tbody tr:hover { background: #f9fbfd; }
+        .gloria-crm .products-table tbody tr:last-child td { border-bottom: none; }
+        .gloria-crm .status-badge { display: inline-block; padding: 0.35rem 0.65rem; border-radius: 6px; font-size: 0.75rem; font-weight: 600; }
+        .gloria-crm .status-badge.open { background: #fef3c7; color: #92400e; }
+        .gloria-crm .status-badge.accepted { background: #dbeafe; color: #0c4a6e; }
+        .gloria-crm .status-badge.policied { background: #dcfce7; color: #166534; }
+        .gloria-crm .status-badge.rejected { background: #fee2e2; color: #991b1b; }
+        
+        /* Modal Styles */
+        .gloria-crm .modal-overlay { position: fixed; inset: 0; z-index: 200; background: rgba(13,32,53,0.4); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+        .gloria-crm .modal-content { width: min(600px,100%); background: white; border-radius: 12px; box-shadow: 0 20px 70px rgba(13,32,53,0.3); display: flex; flex-direction: column; max-height: 90vh; }
+        .gloria-crm .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 1.5rem; border-bottom: 1px solid #e8eff8; }
+        .gloria-crm .modal-header h3 { margin: 0; color: #203b59; font-size: 1.2rem; }
+        .gloria-crm .modal-close { background: transparent; border: 1px solid #dbe4ed; border-radius: 8px; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; cursor: pointer; color: #536981; font-size: 1.1rem; transition: all 0.2s; }
+        .gloria-crm .modal-close:hover { background: #f7f9fc; border-color: #c5d4e3; }
+        .gloria-crm .modal-body { flex: 1; overflow-y: auto; padding: 1.5rem; }
+        .gloria-crm .modal-footer { display: flex; gap: 0.75rem; justify-content: flex-end; padding: 1.5rem; border-top: 1px solid #e8eff8; background: #fafbfc; }
+        
         @media (max-width: 1200px) {
           .gloria-crm .calendar-layout { grid-template-columns: minmax(0,1fr); }
           .gloria-crm .calendar-detail { display: block; }
