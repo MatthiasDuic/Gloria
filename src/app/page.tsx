@@ -76,7 +76,7 @@ const TOPIC_CATEGORY_DEFINITIONS: TopicCategoryDefinition[] = [
   },
 ];
 
-const PLAYBOOK_CATEGORY_ALL = "Alle Kategorien";
+const DEFAULT_CAMPAIGN_TOPICS = new Set(topicPolicyDefaults.map((policy) => policy.topic));
 
 function normalizeTopicKey(value: string) {
   return value.trim().toLowerCase();
@@ -969,6 +969,13 @@ export default function HomePage() {
     allowedPlaybookTopics?: string[];
   };
 
+  type AdminUserCampaignTopics = {
+    userId: string;
+    username: string;
+    realName: string;
+    topics: TopicPolicyConfig[];
+  };
+
   type AdminUser = {
     id: string;
     username: string;
@@ -1016,7 +1023,6 @@ export default function HomePage() {
   const [detailTopic, setDetailTopic] = useState<Topic>(TOPICS[0]);
   const [copyCampaignSource, setCopyCampaignSource] = useState<string | null>(null);
   const [copyCampaignName, setCopyCampaignName] = useState("");
-  const [playbookCategoryFilter, setPlaybookCategoryFilter] = useState<string>(PLAYBOOK_CATEGORY_ALL);
   const [voiceTopic, setVoiceTopic] = useState<Topic>(TOPICS[0]);
   const [voicePreview, setVoicePreview] = useState("");
   const [voiceAudioUrl, setVoiceAudioUrl] = useState("");
@@ -1031,6 +1037,11 @@ export default function HomePage() {
   const [anrufEinzelfirmaFrom, setAnrufEinzelfirmaFrom] = useState("");
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
+  const [adminUserCampaignTopics, setAdminUserCampaignTopics] = useState<AdminUserCampaignTopics[]>([]);
+  const [selectedAdminUserTopic, setSelectedAdminUserTopic] = useState<{
+    username: string;
+    policy: TopicPolicyConfig;
+  } | null>(null);
   const [dashboardOverviewData, setDashboardOverviewData] = useState<DashboardOverviewData | null>(null);
   const [selectedDashboardUserIds, setSelectedDashboardUserIds] = useState<string[] | null>(null);
   const [managedPhoneNumbers, setManagedPhoneNumbers] = useState<ManagedPhoneNumber[]>([]);
@@ -1130,61 +1141,56 @@ export default function HomePage() {
     return String(value || "").replace(/[\s()-]/g, "").trim();
   }
 
+  function selectPlaybookTopic(topic: Topic) {
+    setDetailTopic(topic);
+    if (!draftScripts[topic]) {
+      setDraftScripts((current) => current[topic]
+        ? current
+        : { ...current, [topic]: buildDraftFromPreset(topic) });
+    }
+  }
+
   const activeDraft = draftScripts[detailTopic];
   const sharedCampaignReadOnly = isSharedCampaignTopic(detailTopic) && currentUser?.role !== "master";
+  const currentUserAllowedTopics = useMemo(
+    () => ensureStringArray(currentUser?.allowedPlaybookTopics),
+    [currentUser?.allowedPlaybookTopics],
+  );
   const playbookTopicOptions = useMemo(
-    () => Array.from(new Set([...TOPICS, ...Object.keys(draftScripts)])),
-    [draftScripts],
+    () => Array.from(new Set([...TOPICS, ...Object.keys(draftScripts), ...currentUserAllowedTopics])),
+    [currentUserAllowedTopics, draftScripts],
   );
-  const playbookTopicGroups = useMemo(
-    () => buildTopicGroups(playbookTopicOptions),
-    [playbookTopicOptions],
+  const ownPlaybookTopics = useMemo(
+    () => playbookTopicOptions.filter((topic) =>
+      !DEFAULT_CAMPAIGN_TOPICS.has(topic) && data.topicPolicies.some((policy) => policy.topic === topic),
+    ),
+    [data.topicPolicies, playbookTopicOptions],
   );
-  const playbookCategoryTabs = useMemo(
-    () => [PLAYBOOK_CATEGORY_ALL, ...playbookTopicGroups.map((group) => group.label)],
-    [playbookTopicGroups],
+  const quickSelectionTopics = useMemo(
+    () => playbookTopicOptions.filter((topic) =>
+      !ownPlaybookTopics.includes(topic)
+      && (currentUser?.role === "master"
+        || currentUserAllowedTopics.length === 0
+        || currentUserAllowedTopics.includes(topic)),
+    ),
+    [currentUser?.role, currentUserAllowedTopics, ownPlaybookTopics, playbookTopicOptions],
   );
-  const playbookCategoryCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    counts.set(PLAYBOOK_CATEGORY_ALL, playbookTopicOptions.length);
-    for (const group of playbookTopicGroups) {
-      counts.set(group.label, group.topics.length);
-    }
-    return counts;
-  }, [playbookTopicGroups, playbookTopicOptions.length]);
-  const visiblePlaybookTopicGroups = useMemo(
-    () =>
-      playbookCategoryFilter === PLAYBOOK_CATEGORY_ALL
-        ? playbookTopicGroups
-        : playbookTopicGroups.filter((group) => group.label === playbookCategoryFilter),
-    [playbookCategoryFilter, playbookTopicGroups],
-  );
-  const visiblePlaybookTopics = useMemo(
-    () => visiblePlaybookTopicGroups.flatMap((group) => group.topics),
-    [visiblePlaybookTopicGroups],
+  const campaignEditorTopicGroups = useMemo(
+    () => buildTopicGroups(Array.from(new Set([...quickSelectionTopics, ...ownPlaybookTopics]))),
+    [ownPlaybookTopics, quickSelectionTopics],
   );
   const detailTopicCategory = useMemo(
     () => findTopicCategoryLabel(detailTopic),
     [detailTopic],
   );
-  const currentUserAllowedTopics = useMemo(
-    () => ensureStringArray(currentUser?.allowedPlaybookTopics),
-    [currentUser?.allowedPlaybookTopics],
-  );
 
   useEffect(() => {
-    if (playbookCategoryFilter === PLAYBOOK_CATEGORY_ALL) {
-      return;
+    const availableTopics = campaignEditorTopicGroups.flatMap((group) => group.topics);
+    if (availableTopics.length > 0 && !availableTopics.includes(detailTopic)) {
+      setDetailTopic(availableTopics[0]);
     }
+  }, [campaignEditorTopicGroups, detailTopic]);
 
-    if (visiblePlaybookTopics.includes(detailTopic)) {
-      return;
-    }
-
-    if (visiblePlaybookTopics.length > 0) {
-      setDetailTopic(visiblePlaybookTopics[0]);
-    }
-  }, [playbookCategoryFilter, visiblePlaybookTopics, detailTopic]);
   const manualCallData = useMemo(() => getCallWorkspaceData(data, "manual"), [data]);
   const sharedCalendarEntries = useMemo(() => currentUser ? buildUnifiedCalendarEntries(data, currentUser.id) : [], [data, currentUser]);
   const manualCalendarEntries = useMemo(() => buildCrmCalendarEntries(manualCallData.leads, manualCallData.reports), [manualCallData]);
@@ -1472,9 +1478,31 @@ export default function HomePage() {
       if (mePayload.user.role === "master") {
         const usersResponse = await fetch("/api/admin/users", { cache: "no-store" });
         const usersPayload = (await usersResponse.json().catch(() => ({}))) as { users?: AdminUser[] };
-        if (usersResponse.ok) {
-          setAdminUsers(usersPayload.users || []);
-        }
+        if (!usersResponse.ok) throw new Error(`Benutzer konnten nicht geladen werden (HTTP ${usersResponse.status}).`);
+        const users = usersPayload.users || [];
+        setAdminUsers(users);
+
+        const topicGroups = await Promise.all(users
+          .filter((user) => user.role === "user")
+          .map(async (user): Promise<AdminUserCampaignTopics> => {
+            const response = await fetch(`/api/topic-policies?userId=${encodeURIComponent(user.id)}`, { cache: "no-store" });
+            const payload = (await response.json().catch(() => ({}))) as {
+              topicPolicies?: TopicPolicyConfig[];
+              error?: string;
+            };
+            if (!response.ok) {
+              throw new Error(payload.error || `Themen von ${user.username} konnten nicht geladen werden (HTTP ${response.status}).`);
+            }
+            return {
+              userId: user.id,
+              username: user.username,
+              realName: user.realName,
+              topics: (payload.topicPolicies || []).filter((policy) => !DEFAULT_CAMPAIGN_TOPICS.has(policy.topic)),
+            };
+          }));
+        setAdminUserCampaignTopics(topicGroups);
+      } else {
+        setAdminUserCampaignTopics([]);
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Kontodaten konnten nicht geladen werden.");
@@ -2046,7 +2074,7 @@ export default function HomePage() {
           topicPolicies: current.topicPolicies.filter((policy) => policy.topic !== topic),
         }));
       }
-      const nextTopic = visiblePlaybookTopics.find((entry) => entry !== topic)
+      const nextTopic = campaignEditorTopicGroups.flatMap((group) => group.topics).find((entry) => entry !== topic)
         || TOPICS[0];
       setDetailTopic(nextTopic);
       setNotice(`Kampagne "${topic}" gelöscht. Kontakte und Anrufreports wurden beibehalten.`);
@@ -3228,7 +3256,7 @@ export default function HomePage() {
                         </select>
                       ) : null}
                       <select value={voiceTopic} onChange={(event) => setVoiceTopic(event.target.value as Topic)}>
-                        {playbookTopicGroups.map((group) => (
+                        {campaignEditorTopicGroups.map((group) => (
                           <optgroup key={group.label} label={group.label}>
                             {group.topics.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
                           </optgroup>
@@ -3273,8 +3301,8 @@ export default function HomePage() {
                 <div className="row spread">
                       <h2>Kampagnenthemen & Gesprächsleitfäden</h2>
                   <div className="row">
-                    <select value={detailTopic} onChange={(event) => setDetailTopic(event.target.value as Topic)}>
-                      {visiblePlaybookTopicGroups.map((group) => (
+                    <select value={detailTopic} onChange={(event) => selectPlaybookTopic(event.target.value as Topic)}>
+                      {playbookTopicGroups.map((group) => (
                         <optgroup key={group.label} label={group.label}>
                           {group.topics.map((topic) => (
                             <option key={topic} value={topic}>{topic}</option>
@@ -3300,44 +3328,103 @@ export default function HomePage() {
                     </button>
                   </div>
                 </div>
-                <div className="playbook-category-tabs top-gap">
-                  <div className="playbook-category-layout">
-                    <aside className="playbook-category-sidebar">
-                      {playbookCategoryTabs.map((category) => {
-                        const count = playbookCategoryCounts.get(category) || 0;
-                        return (
-                          <button
-                            key={category}
-                            type="button"
-                            className={`btn ghost playbook-category-tab ${playbookCategoryFilter === category ? "active" : ""}`}
-                            onClick={() => setPlaybookCategoryFilter(category)}
-                          >
-                            <span>{category}</span>
-                            <small>{count}</small>
-                          </button>
-                        );
-                      })}
-                    </aside>
-                    <div className="playbook-topic-strip">
-                      <span className="playbook-kicker">Schnellauswahl Themen</span>
-                      <div className="playbook-topic-pill-list">
-                        {visiblePlaybookTopics.map((topic) => (
-                          <button
-                            key={topic}
-                            type="button"
-                            className={`btn ghost playbook-topic-pill ${detailTopic === topic ? "active" : ""}`}
-                            onClick={() => setDetailTopic(topic as Topic)}
-                          >
-                            {topic}
-                          </button>
-                        ))}
+                <div className="playbook-topic-sections top-gap">
+                  <section className="playbook-topic-section">
+                    <div className="playbook-topic-section-header">
+                      <div>
+                        <span className="playbook-kicker">Schnellauswahl Themen</span>
+                        <p>{currentUser?.role === "master"
+                          ? "Verfügbare Themen für den schnellen Zugriff."
+                          : "Hier findest du die vom Master freigegebenen Themen."}</p>
                       </div>
+                      <small>{quickSelectionTopics.length}</small>
                     </div>
-                  </div>
+                    <div className="playbook-topic-pill-list">
+                      {quickSelectionTopics.length ? quickSelectionTopics.map((topic) => (
+                        <button
+                          key={topic}
+                          type="button"
+                          className={`btn ghost playbook-topic-pill ${detailTopic === topic ? "active" : ""}`}
+                          onClick={() => selectPlaybookTopic(topic as Topic)}
+                        >
+                          {topic}
+                        </button>
+                      )) : <p className="subtle">Noch keine Themen freigegeben.</p>}
+                    </div>
+                  </section>
+
+                  <section className="playbook-topic-section">
+                    <div className="playbook-topic-section-header">
+                      <div>
+                        <span className="playbook-kicker">Eigene Themen</span>
+                        <p>{currentUser?.role === "master"
+                          ? "Deine persönlich angelegten Themen."
+                          : "Themen, die du selbst angelegt hast."}</p>
+                      </div>
+                      <small>{ownPlaybookTopics.length}</small>
+                    </div>
+                    <div className="playbook-topic-pill-list">
+                      {ownPlaybookTopics.length ? ownPlaybookTopics.map((topic) => (
+                        <button
+                          key={topic}
+                          type="button"
+                          className={`btn ghost playbook-topic-pill ${detailTopic === topic ? "active" : ""}`}
+                          onClick={() => selectPlaybookTopic(topic as Topic)}
+                        >
+                          {topic}
+                        </button>
+                      )) : <p className="subtle">Du hast noch keine eigenen Themen angelegt.</p>}
+                    </div>
+                  </section>
+
+                  {currentUser?.role === "master" ? (
+                    <section className="playbook-topic-section">
+                      <div className="playbook-topic-section-header">
+                        <div>
+                          <span className="playbook-kicker">Nutzerthemen</span>
+                          <p>Alle selbst angelegten Themen, nach Nutzer sortiert.</p>
+                        </div>
+                        <small>{adminUserCampaignTopics.reduce((total, entry) => total + entry.topics.length, 0)}</small>
+                      </div>
+                      {adminUserCampaignTopics.filter((entry) => entry.topics.length > 0).map((entry) => (
+                        <div className="playbook-user-topic-group" key={entry.userId}>
+                          <strong>{entry.realName || entry.username}</strong>
+                          <span className="subtle">{entry.username}</span>
+                          <div className="playbook-topic-pill-list">
+                            {entry.topics.map((policy) => (
+                              <button
+                                key={policy.id}
+                                type="button"
+                                className={`btn ghost playbook-topic-pill ${selectedAdminUserTopic?.username === entry.username && selectedAdminUserTopic.policy.id === policy.id ? "active" : ""}`}
+                                onClick={() => setSelectedAdminUserTopic(
+                                  selectedAdminUserTopic?.username === entry.username && selectedAdminUserTopic.policy.id === policy.id
+                                    ? null
+                                    : { username: entry.username, policy },
+                                )}
+                              >
+                                {policy.topic}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                      {!adminUserCampaignTopics.some((entry) => entry.topics.length > 0) ? (
+                        <p className="subtle top-gap">Noch keine selbst angelegten Nutzerthemen vorhanden.</p>
+                      ) : null}
+                      {selectedAdminUserTopic ? (
+                        <div className="playbook-user-topic-detail">
+                          <strong>{selectedAdminUserTopic.policy.topic}</strong>
+                          <span className="subtle">Angelegt von {selectedAdminUserTopic.username}</span>
+                          {selectedAdminUserTopic.policy.callObjective ? <p><b>Auftrag:</b> {selectedAdminUserTopic.policy.callObjective}</p> : null}
+                          {selectedAdminUserTopic.policy.topicSummary ? <p><b>Thema & Nutzen:</b> {selectedAdminUserTopic.policy.topicSummary}</p> : null}
+                          {selectedAdminUserTopic.policy.behavior ? <p><b>Verhalten & Ton:</b> {selectedAdminUserTopic.policy.behavior}</p> : null}
+                          {selectedAdminUserTopic.policy.conversationGuardrails ? <p><b>Gesprächsregeln:</b> {selectedAdminUserTopic.policy.conversationGuardrails}</p> : null}
+                          {selectedAdminUserTopic.policy.requiredQuestions ? <p><b>Pflichtfragen:</b> {selectedAdminUserTopic.policy.requiredQuestions}</p> : null}
+                        </div>
+                      ) : null}
+                    </section>
+                  ) : null}
                 </div>
-                <p className="subtle top-gap">
-                  Kategorie-Filter aktiv: <strong>{playbookCategoryFilter}</strong>
-                </p>
                 {copyCampaignSource ? (
                   <div className="row top-gap">
                     <input type="text" aria-label="Name der persönlichen Kampagnenkopie" maxLength={120}
