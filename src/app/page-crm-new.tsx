@@ -3114,8 +3114,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   }
 
   function openReportDetail(report: DashboardData["reports"][number]) {
-    // Nur CRM-Reports von Privatkunden blocken, manuelle dürfen angezeigt werden
-    if (isPrivateCustomerReport(report) && getCallSource(report, data.leads) !== "manual") return;
+    if (isPrivateCustomerReport(report)) return;
     setSelectedLead(null);
     setSelectedReport(report);
   }
