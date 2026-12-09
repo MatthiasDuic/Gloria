@@ -5261,7 +5261,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           inset: 0;
           background: rgba(10, 20, 40, 0.55);
           backdrop-filter: blur(3px);
-          z-index: 100;
+          z-index: 131;
           display: flex;
           align-items: center;
           justify-content: center;
