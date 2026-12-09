@@ -285,26 +285,6 @@ function toDateKey(value: Date) {
   return `${y}-${m}-${d}`;
 }
 
-function speakText(text: string) {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-    return;
-  }
-
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = "de-DE";
-
-  const germanVoice = window.speechSynthesis
-    .getVoices()
-    .find((voice) => voice.lang.toLowerCase().startsWith("de"));
-
-  if (germanVoice) {
-    utterance.voice = germanVoice;
-  }
-
-  window.speechSynthesis.cancel();
-  window.speechSynthesis.speak(utterance);
-}
-
 function buildConversationLines(summary: string) {
   return summary
     .split("\n")
@@ -1023,11 +1003,7 @@ export default function HomePage() {
   const [detailTopic, setDetailTopic] = useState<Topic>(TOPICS[0]);
   const [copyCampaignSource, setCopyCampaignSource] = useState<string | null>(null);
   const [copyCampaignName, setCopyCampaignName] = useState("");
-  const [voiceTopic, setVoiceTopic] = useState<Topic>(TOPICS[0]);
-  const [voicePreview, setVoicePreview] = useState("");
-  const [voiceAudioUrl, setVoiceAudioUrl] = useState("");
   const [availableVoices, setAvailableVoices] = useState<Array<{ id: string; name: string }>>([]);
-  const [selectedVoiceId, setSelectedVoiceId] = useState("");
   const [learning, setLearning] = useState<LearningResponse>(EMPTY_LEARNING);
   const [anrufEinzelfirmaTarget, setAnrufEinzelfirmaTarget] = useState("");
   const [anrufEinzelfirmaCompany, setAnrufEinzelfirmaCompany] = useState("Musterbau GmbH");
@@ -1475,11 +1451,9 @@ export default function HomePage() {
     const voicesResponse = await fetch("/api/voices", { cache: "no-store" });
     const voicesPayload = (await voicesResponse.json().catch(() => ({}))) as {
       voices?: Array<{ id: string; name: string }>;
-      selectedVoiceId?: string;
     };
     if (voicesResponse.ok) {
       setAvailableVoices(voicesPayload.voices || []);
-      setSelectedVoiceId(voicesPayload.selectedVoiceId || "");
     }
 
     const phoneResponse = await fetch("/api/admin/phone-numbers", { cache: "no-store" });
@@ -2179,55 +2153,6 @@ export default function HomePage() {
       const message = error instanceof Error ? error.message : "Kampagne konnte nicht angelegt werden.";
       setNotice(message);
       setSaveStatus({ type: "error", message });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function testVoice() {
-    setBusy(true);
-
-    setVoicePreview("Vorschau wird geladen ...");
-    setVoiceAudioUrl("");
-
-    try {
-      const response = await fetch("/api/voice-preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic: voiceTopic, voiceId: selectedVoiceId || undefined }),
-      });
-
-      const payload = (await response.json()) as {
-        preview?: string;
-        provider?: "elevenlabs";
-        audioBase64?: string;
-        audioMimeType?: string;
-        message?: string;
-        error?: string;
-      };
-
-      if (!response.ok) {
-        throw new Error(payload.error || payload.message || "Stimmtest konnte nicht geladen werden.");
-      }
-
-      setVoicePreview(payload.preview || "Keine Vorschau verfügbar.");
-
-      if (payload.audioBase64 && payload.audioMimeType) {
-        const url = `data:${payload.audioMimeType};base64,${payload.audioBase64}`;
-        setVoiceAudioUrl(url);
-        void new Audio(url).play().catch(() => undefined);
-      } else {
-        setVoiceAudioUrl("");
-        speakText(payload.preview || "");
-      }
-
-      setNotice(payload.message || `Stimmtest für ${voiceTopic} gestartet.`);
-    } catch (error) {
-      setNotice(
-        error instanceof Error
-          ? `${error.message} - die Textvorschau konnte nicht geladen werden.`
-          : "Stimmtest konnte nicht geladen werden.",
-      );
     } finally {
       setBusy(false);
     }
@@ -3177,14 +3102,13 @@ export default function HomePage() {
                 <div className="settings-landing-main">
                   <span className="settings-kicker">Arbeitsbereich verwalten</span>
                   <h2>Alles Wichtige an einem Ort</h2>
-                  <p>Kampagnenthemen, Stimmenvorschau, Lernempfehlungen und Nutzerzugänge klar gegliedert und schnell erreichbar.</p>
+                  <p>Kampagnenthemen, Lernempfehlungen und Nutzerzugänge klar gegliedert und schnell erreichbar.</p>
                 </div>
                 <div className="settings-landing-stats">
                   <div><small>Kampagnenthemen</small><strong>{playbookTopicOptions.length}</strong></div>
                   {currentUser?.role === "master" ? <div><small>Nutzerkonten</small><strong>{adminUsers.length}</strong></div> : null}
                 </div>
                 <nav className="settings-shortcuts" aria-label="Einstellungsbereiche">
-                  <button type="button" onClick={() => openSettingsSection("settings-voice")}>Stimme & Aussprache</button>
                   <button type="button" onClick={() => openSettingsSection("settings-learning")}>Lernempfehlungen</button>
                   <button type="button" onClick={() => openSettingsSection("settings-campaigns")}>Kampagnen</button>
                   {currentUser?.role === "master" ? (
@@ -3192,42 +3116,6 @@ export default function HomePage() {
                   ) : null}
                 </nav>
               </section>
-
-              <CollapsiblePanel id="settings-voice" title="Stimme & Aussprache prüfen" collapsible defaultOpen={false}>
-                <div className="settings-overview-grid">
-                  <div className="mini-panel settings-callout">
-                    <h3>Vorschau konfigurieren</h3>
-                    <p className="subtle">
-                      Diese Vorschau prüft Stimme, Tempo und Aussprache für ein Thema. Gesprächsführung,
-                      Einwände und Terminierung werden nur in einem echten Testanruf geprüft.
-                    </p>
-                    <div className="row top-gap">
-                      {availableVoices.length > 0 ? (
-                        <select value={selectedVoiceId} onChange={(event) => setSelectedVoiceId(event.target.value)}>
-                          {availableVoices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
-                        </select>
-                      ) : null}
-                      <select value={voiceTopic} onChange={(event) => setVoiceTopic(event.target.value as Topic)}>
-                        {campaignEditorTopicGroups.map((group) => (
-                          <optgroup key={group.label} label={group.label}>
-                            {group.topics.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
-                          </optgroup>
-                        ))}
-                      </select>
-                      <button className="btn" onClick={() => void testVoice()} disabled={busy}>
-                        {busy ? "Vorschau lädt ..." : "Stimmvorschau abspielen"}
-                      </button>
-                    </div>
-                    <div className="code-box top-gap">{voicePreview || "Noch keine Vorschau geladen."}</div>
-                    {voiceAudioUrl ? <audio controls src={voiceAudioUrl} className="audio-player" /> : null}
-                    <div className="row top-gap">
-                      <button className="btn ghost" onClick={() => setActiveView("calls")}>
-                        Echten Testanruf vorbereiten
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </CollapsiblePanel>
 
               <CollapsiblePanel id="settings-learning" title="Lernempfehlungen" collapsible defaultOpen={false}>
                 <div className="mini-panel top-gap">
