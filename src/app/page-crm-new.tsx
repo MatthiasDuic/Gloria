@@ -411,7 +411,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   const [crmSyncing, setCrmSyncing] = useState(false);
   const [productDrafts, setProductDrafts] = useState<LeadProductDetail[]>([]);
   const [offerDrafts, setOfferDrafts] = useState<LeadOfferDetail[]>([]);
-  const [newProductDraft, setNewProductDraft] = useState({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "" });
+  const [newProductDraft, setNewProductDraft] = useState({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "", insurer: "", notes: "" });
   const [newOfferDraft, setNewOfferDraft] = useState({
     category: "", label: "", premium: "", paymentMethod: "monatlich", valuationSum: "",
     expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "",
@@ -1363,6 +1363,8 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       paymentMethod: newProductDraft.paymentMethod,
       startDate: newProductDraft.startDate || undefined,
       endDate: newProductDraft.endDate || undefined,
+      insurer: newProductDraft.insurer.trim() || undefined,
+      notes: newProductDraft.notes.trim() || undefined,
       applicationStatus: "active",
       createdAt: new Date().toISOString(),
     };
@@ -1372,7 +1374,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       productDetails: nextProducts,
       products: nextProducts.map((entry) => entry.label),
     }, "Produkt hinzugefügt");
-    setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "" });
+    setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "", insurer: "", notes: "" });
   }, [newProductDraft, productDrafts, updateSelectedLead]);
 
   const handleSaveOffers = useCallback(() => {
@@ -1425,10 +1427,12 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         paymentMethod: product.paymentMethod || "monatlich",
         startDate: product.startDate || "",
         endDate: product.endDate || "",
+        insurer: product.insurer || "",
+        notes: product.notes || "",
       });
     } else {
       setEditingProductIndex(null);
-      setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "" });
+      setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "", insurer: "", notes: "" });
     }
     setShowProductModal(true);
   }, [productDrafts]);
@@ -1436,7 +1440,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   const handleCloseProductModal = useCallback(() => {
     setShowProductModal(false);
     setEditingProductIndex(null);
-    setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "" });
+    setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "", insurer: "", notes: "" });
   }, []);
 
   const handleSaveProductModal = useCallback(() => {
@@ -1466,11 +1470,11 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       paymentMethod: newProductDraft.paymentMethod,
       startDate: newProductDraft.startDate || undefined,
       endDate: newProductDraft.endDate || undefined,
+      insurer: newProductDraft.insurer.trim() || undefined,
+      notes: newProductDraft.notes.trim() || undefined,
       applicationStatus: "active",
       createdAt: new Date().toISOString(),
     };
-
-    let nextProducts: LeadProductDetail[];
     if (editingProductIndex !== null) {
       nextProducts = productDrafts.map((item, idx) => idx === editingProductIndex ? product : item);
     } else {
@@ -2721,6 +2725,8 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   }
 
   function renderLeadDetail() {
+    if (!selectedLead) return null;
+    
     const companyData = selectedLead?.crmCompanyData || {};
     const isCustomerRecord = Boolean(selectedLead && isLeadCustomer(selectedLead));
     const isPrivateCustomer = isCustomerRecord
@@ -2734,48 +2740,44 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     const crmEmails = getCrmRecords(companyData.emails);
     const crmDocuments = getCrmRecords(companyData.documents);
     return (
-      <div className="detail-overlay" hidden={!selectedLead} onClick={(event) => {
-        if (event.target === event.currentTarget) setSelectedLead(null);
-      }}>
-        {selectedLead && (
-          <div ref={contactPanelRef} className="contact-detail-panel" role="dialog" aria-modal="true" tabIndex={-1} aria-label={`Kontaktakte ${selectedLead.contactName || selectedLead.company}`}>
-            <div className="detail-header">
-              <div><div className="eyebrow">{isLeadCustomer(selectedLead) ? "Kundenakte" : "Interessentenakte"}</div><h3>{selectedLead.company}</h3></div>
-              <button aria-label="Kontaktakte schließen" onClick={() => setSelectedLead(null)}>✕</button>
-            </div>
-            <div className="subnav" aria-label="Kontaktakte">
-              {([
-                ["overview", "Stammdaten"], ["products", "Produkte & Angebote"], ["tasks", "Aufgaben & Notizen"],
-                ["history", "Historie"], ["communication", "Kommunikation"], ["crm", "CRM-Daten"],
-              ] as const).filter(([tab]) => tab !== "crm" || (Object.keys(companyData).length > 0 && !isPrivateCustomer))
-                .map(([tab, label]) => <button key={tab} className={detailTab === tab ? "active" : ""} aria-pressed={detailTab === tab} onClick={() => setDetailTab(tab)}>{label}</button>)}
-            </div>
-            <div className="detail-body">
-              <div className="detail-section" hidden={detailTab !== "overview"}>
-                {!isPrivateCustomer ? (
-                  <section className="crm-related-data">
-                    <h4>Geschäftsführer / Ansprechpartner</h4>
-                    {getCompanyContactPersons(selectedLead).length ? (
-                      <div className="contacts-list">
-                        <table className="contacts-table">
-                          <thead><tr><th>Name</th><th>Funktion</th><th>Geburtsdatum</th></tr></thead>
-                          <tbody>{getCompanyContactPersons(selectedLead).map((person) => (
-                            <tr key={person.name}>
-                              <td><strong>{person.name}</strong></td>
-                              <td>{person.title || "–"}</td>
-                              <td>{person.birthDate || "–"}</td>
-                            </tr>
-                          ))}</tbody>
-                        </table>
-                      </div>
-                    ) : <p className="subtle">Noch keine Ansprechpartner vorhanden.</p>}
-                    {selectedLead.listId?.startsWith("crm-run-") ? <p className="subtle">Anrufziel in diesem Kampagnenkontakt: <strong>{selectedLead.contactName || "Kein namentlicher Ansprechpartner"}</strong></p> : null}
-                  </section>
-                ) : null}
-                <h4>{isPrivateCustomer ? "Persönliche Stammdaten bearbeiten" : "Kundenstammdaten bearbeiten"}</h4>
-                {leadDetailsDraft ? (
-                  <>
-                    <div className="add-customer-grid">
+      <div ref={contactPanelRef} className="contact-detail-panel full-page-detail" role="dialog" aria-modal="true" tabIndex={-1} aria-label={`Kontaktakte ${selectedLead.contactName || selectedLead.company}`}>
+        <div className="detail-header">
+          <div><div className="eyebrow">{isLeadCustomer(selectedLead) ? "Kundenakte" : "Interessentenakte"}</div><h3>{selectedLead.company}</h3></div>
+          <button aria-label="Kontaktakte schließen" onClick={() => setSelectedLead(null)}>✕</button>
+        </div>
+        <div className="subnav" aria-label="Kontaktakte">
+          {([
+            ["overview", "Stammdaten"], ["products", "Produkte & Angebote"], ["tasks", "Aufgaben & Notizen"],
+            ["history", "Historie"], ["communication", "Kommunikation"], ["crm", "CRM-Daten"],
+          ] as const).filter(([tab]) => tab !== "crm" || (Object.keys(companyData).length > 0 && !isPrivateCustomer))
+            .map(([tab, label]) => <button key={tab} className={detailTab === tab ? "active" : ""} aria-pressed={detailTab === tab} onClick={() => setDetailTab(tab)}>{label}</button>)}
+        </div>
+        <div className="detail-body">
+          <div className="detail-section" hidden={detailTab !== "overview"}>
+            {!isPrivateCustomer ? (
+              <section className="crm-related-data">
+                <h4>Geschäftsführer / Ansprechpartner</h4>
+                {getCompanyContactPersons(selectedLead).length ? (
+                  <div className="contacts-list">
+                    <table className="contacts-table">
+                      <thead><tr><th>Name</th><th>Funktion</th><th>Geburtsdatum</th></tr></thead>
+                      <tbody>{getCompanyContactPersons(selectedLead).map((person) => (
+                        <tr key={person.name}>
+                          <td><strong>{person.name}</strong></td>
+                          <td>{person.title || "–"}</td>
+                          <td>{person.birthDate || "–"}</td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  </div>
+                ) : <p className="subtle">Noch keine Ansprechpartner vorhanden.</p>}
+                {selectedLead.listId?.startsWith("crm-run-") ? <p className="subtle">Anrufziel in diesem Kampagnenkontakt: <strong>{selectedLead.contactName || "Kein namentlicher Ansprechpartner"}</strong></p> : null}
+              </section>
+            ) : null}
+            <h4>{isPrivateCustomer ? "Persönliche Stammdaten bearbeiten" : "Kundenstammdaten bearbeiten"}</h4>
+            {leadDetailsDraft ? (
+              <>
+                <div className="add-customer-grid">
                       {isLeadCustomer(selectedLead) ? <label>Kundentyp<select className="input" value={leadDetailsDraft.customerKind || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? {
                         ...current,
                         customerKind: event.target.value as Lead["customerKind"],
@@ -2809,144 +2811,224 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                       <label>Vertriebseinheit<select className="input" value={leadDetailsDraft.customerOwner || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, customerOwner: (event.target.value || undefined) as Lead["customerOwner"] } : current)}>
                         <option value="">Vertriebseinheit</option><option value="Agentur-Duic">Agentur-Duic</option><option value="BarmeniaGothaer">BarmeniaGothaer</option>
                       </select></label>
-                    </div>
-                    <div className="detail-actions-row">
-                      <button className="btn" disabled={busy} onClick={saveLeadStammdaten}>Stammdaten speichern</button>
-                      {!isPrivateCustomer && selectedLead.callSource === "crm" && Number.isSafeInteger(selectedLead.crmCompanyId) ? (
-                        <button className="btn ghost" disabled={busy || crmSyncing} onClick={() => void syncSelectedCompanyToCrm()}>
-                          {crmSyncing ? "Abgleich läuft..." : "Firmendaten in CRM abgleichen"}
-                        </button>
-                      ) : null}
-                    </div>
-                  </>
-                ) : null}
-                {selectedLead.callSource === "crm" && !isPrivateCustomer ? (
-                  <details className="crm-related-data top-gap">
-                    <summary>Alle Stammdatenfelder aus der Firmendatenbank</summary>
-                    <dl className="report-facts crm-company-facts">
-                      {crmCompanyStammdatenFields.map((key) => (
-                        <div key={key}>
-                          <dt>{formatCrmFieldLabel(key)}</dt>
-                          <dd>{formatCrmFieldValue(companyData[key]) || "–"}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                    {crmContacts.length ? (
-                      <section className="crm-related-data"><h4>Geschäftsführer / Ansprechpartner</h4>
-                        {crmContacts.map((person, index) => (
-                          <article className="crm-related-card" key={`stammdaten-contact-${index}`}>
-                            <strong>{formatCrmFieldValue(person.name) || "Kontakt"}</strong>
-                            <span>{formatCrmFieldValue(person.title || person.position) || "–"}</span>
-                            <span>Geburtsdatum: {formatCrmFieldValue(person.birthdate || person.birthDate) || "–"}</span>
-                          </article>
-                        ))}
-                      </section>
-                    ) : null}
-                    {crmCustomFields.length ? (
-                      <section className="crm-related-data"><h4>Zusätzliche Datenbankfelder</h4>
-                        {crmCustomFields.map((field, index) => (
-                          <article className="crm-related-card" key={`stammdaten-field-${index}`}>
-                            <strong>{formatCrmFieldValue(field.field_name || field.fieldName)}</strong>
-                            <span>{formatCrmFieldValue(field.field_value || field.fieldValue) || "–"}</span>
-                          </article>
-                        ))}
-                      </section>
-                    ) : null}
-                  </details>
-                ) : null}
-                <div className="subtle top-gap">Kontaktstatus: {isLeadCustomer(selectedLead) ? "Kunde" : "Interessent"}{isFirmListLeadOrRun(selectedLead) || (isLeadCustomer(selectedLead) && selectedLead.customerKind === "firma") ? "" : ` · Thema: ${selectedLead.topic}`}</div>
-              </div>
-
-              <div className="detail-section" hidden={detailTab !== "crm" || isPrivateCustomer}>
-                <h4>Übertragene Firmendaten</h4>
+                </div>
+                <div className="detail-actions-row">
+                  <button className="btn" disabled={busy} onClick={saveLeadStammdaten}>Stammdaten speichern</button>
+                  {!isPrivateCustomer && selectedLead.callSource === "crm" && Number.isSafeInteger(selectedLead.crmCompanyId) ? (
+                    <button className="btn ghost" disabled={busy || crmSyncing} onClick={() => void syncSelectedCompanyToCrm()}>
+                      {crmSyncing ? "Abgleich läuft..." : "Firmendaten in CRM abgleichen"}
+                    </button>
+                  ) : null}
+                </div>
+              </>
+            ) : null}
+            {selectedLead.callSource === "crm" && !isPrivateCustomer ? (
+              <details className="crm-related-data top-gap">
+                <summary>Alle Stammdatenfelder aus der Firmendatenbank</summary>
                 <dl className="report-facts crm-company-facts">
-                  {companyFields.map(([key, value]) => {
-                    const formatted = formatCrmFieldValue(value);
-                    return <div key={key}><dt>{formatCrmFieldLabel(key)}</dt><dd>
-                      {formatted.length > 240
-                        ? <details><summary>Details anzeigen</summary><pre>{formatted}</pre></details>
-                        : formatted}
-                    </dd></div>;
-                  })}
-                </dl>
-                {crmContacts.length ? <section className="crm-related-data"><h4>Ansprechpartner</h4>{crmContacts.map((person, index) => (
-                  <article className="crm-related-card" key={`contact-${index}`}>
-                    <strong>{formatCrmFieldValue(person.name) || "Kontakt"}</strong>
-                    <span>{formatCrmFieldValue(person.title || person.position)}</span>
-                    <span>Geburtsdatum: {formatCrmFieldValue(person.birthdate || person.birthDate) || "–"}</span>
-                    <span>{formatCrmFieldValue(person.phone || person.mobile)}</span>
-                    <span>{formatCrmFieldValue(person.email)}</span>
-                  </article>
-                ))}</section> : null}
-                {crmCustomFields.length ? <section className="crm-related-data"><h4>Individuelle Felder</h4>{crmCustomFields.map((field, index) => (
-                  <div className="crm-related-card" key={`field-${index}`}><strong>{formatCrmFieldValue(field.field_name || field.fieldName)}</strong><span>{formatCrmFieldValue(field.field_value || field.fieldValue)}</span></div>
-                ))}</section> : null}
-                {crmNotes.length ? <section className="crm-related-data"><h4>Firmennotizen</h4>{crmNotes.map((entry, index) => (
-                  <article className="crm-related-card" key={`note-${index}`}><p>{formatCrmFieldValue(entry.text || entry.note)}</p><span>{formatCrmFieldValue(entry.created_at || entry.createdAt)}</span></article>
-                ))}</section> : null}
-                {crmCalls.length ? <section className="crm-related-data"><h4>Frühere CRM-Anrufe</h4>{crmCalls.map((entry, index) => (
-                  <article className="crm-related-card" key={`call-${index}`}><strong>{formatCrmFieldValue(entry.outcome || entry.result || "Anruf")}</strong><span>{formatCrmFieldValue(entry.called_at || entry.created_at)}</span><p>{formatCrmFieldValue(entry.notes || entry.summary)}</p></article>
-                ))}</section> : null}
-                {crmEmails.length ? <section className="crm-related-data"><h4>CRM-E-Mails</h4>{crmEmails.map((entry, index) => (
-                  <article className="crm-related-card" key={`email-${index}`}><strong>{formatCrmFieldValue(entry.subject || "E-Mail")}</strong><span>{formatCrmFieldValue(entry.sent_at || entry.created_at)} · {formatCrmFieldValue(entry.to || entry.recipient)}</span><p>{formatCrmFieldValue(entry.body || entry.content)}</p></article>
-                ))}</section> : null}
-                {crmDocuments.length ? <section className="crm-related-data"><h4>Dokumente</h4>{crmDocuments.map((document, index) => {
-                  const content = typeof document.content === "string" ? document.content : "";
-                  const rawType = typeof document.content_type === "string" ? document.content_type : "application/octet-stream";
-                  const contentType = /^[\w.+-]+\/[\w.+-]+$/.test(rawType) ? rawType : "application/octet-stream";
-                  const fileName = formatCrmFieldValue(document.filename || document.name || `Dokument ${index + 1}`);
-                  return <article className="crm-related-card" key={`document-${index}`}>
-                    <strong>{fileName}</strong>
-                    <span>{formatCrmFieldValue(document.content_type)}</span>
-                    {content ? <a href={`data:${contentType};base64,${content}`} target="_blank" rel="noreferrer">Datei öffnen</a> : <span>Kein Dateiinhalt übertragen</span>}
-                  </article>;
-                })}</section> : null}
-              </div>
-
-              <div className="detail-section" hidden={detailTab !== "products"}>
-                <section className="crm-related-data">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-                    <div>
-                      <h4>Bestehende Produkte</h4>
-                      <p className="subtle">Hier stehen bereits laufende oder abgeschlossene Verträge. Der Gesamtbeitrag wird auf ein Jahr hochgerechnet.</p>
+                  {crmCompanyStammdatenFields.map((key) => (
+                    <div key={key}>
+                      <dt>{formatCrmFieldLabel(key)}</dt>
+                      <dd>{formatCrmFieldValue(companyData[key]) || "–"}</dd>
                     </div>
-                    <button className="btn" onClick={() => handleOpenProductModal()}>+Produkt hinzufügen</button>
-                  </div>
-                  {productDrafts.length === 0 ? (
-                    <p className="subtle">Noch keine Produkte hinterlegt.</p>
-                  ) : (
-                    <div style={{ overflowX: "auto", marginBottom: "1.5rem" }}>
-                      <table className="contacts-table" style={{ width: "100%", minWidth: "800px" }}>
-                        <thead>
-                          <tr>
-                            <th>Kategorie</th>
-                            <th>Produktname</th>
-                            <th>Vertragsnummer</th>
-                            <th>Beitrag (€)</th>
-                            <th>Zahlungsweise</th>
-                            <th>Jahresbeitrag</th>
-                            <th>Beginn</th>
-                            <th>Ablauf</th>
-                            <th style={{ width: "80px", textAlign: "center" }}>Aktionen</th>
+                  ))}
+                </dl>
+                {crmContacts.length ? (
+                  <section className="crm-related-data"><h4>Geschäftsführer / Ansprechpartner</h4>
+                    {crmContacts.map((person, index) => (
+                      <article className="crm-related-card" key={`stammdaten-contact-${index}`}>
+                        <strong>{formatCrmFieldValue(person.name) || "Kontakt"}</strong>
+                        <span>{formatCrmFieldValue(person.title || person.position) || "–"}</span>
+                        <span>Geburtsdatum: {formatCrmFieldValue(person.birthdate || person.birthDate) || "–"}</span>
+                      </article>
+                    ))}
+                  </section>
+                ) : null}
+                {crmCustomFields.length ? (
+                  <section className="crm-related-data"><h4>Zusätzliche Datenbankfelder</h4>
+                    {crmCustomFields.map((field, index) => (
+                      <article className="crm-related-card" key={`stammdaten-field-${index}`}>
+                        <strong>{formatCrmFieldValue(field.field_name || field.fieldName)}</strong>
+                        <span>{formatCrmFieldValue(field.field_value || field.fieldValue) || "–"}</span>
+                      </article>
+                    ))}
+                  </section>
+                ) : null}
+              </details>
+            ) : null}
+            <div className="subtle top-gap">Kontaktstatus: {isLeadCustomer(selectedLead) ? "Kunde" : "Interessent"}{isFirmListLeadOrRun(selectedLead) || (isLeadCustomer(selectedLead) && selectedLead.customerKind === "firma") ? "" : ` · Thema: ${selectedLead.topic}`}</div>
+          </div>
+
+          <div className="detail-section" hidden={detailTab !== "crm" || isPrivateCustomer}>
+            <h4>Übertragene Firmendaten</h4>
+            <dl className="report-facts crm-company-facts">
+              {companyFields.map(([key, value]) => {
+                const formatted = formatCrmFieldValue(value);
+                return <div key={key}><dt>{formatCrmFieldLabel(key)}</dt><dd>
+                  {formatted.length > 240
+                    ? <details><summary>Details anzeigen</summary><pre>{formatted}</pre></details>
+                    : formatted}
+                </dd></div>;
+              })}
+            </dl>
+            {crmContacts.length ? <section className="crm-related-data"><h4>Ansprechpartner</h4>{crmContacts.map((person, index) => (
+              <article className="crm-related-card" key={`contact-${index}`}>
+                <strong>{formatCrmFieldValue(person.name) || "Kontakt"}</strong>
+                <span>{formatCrmFieldValue(person.title || person.position)}</span>
+                <span>Geburtsdatum: {formatCrmFieldValue(person.birthdate || person.birthDate) || "–"}</span>
+                <span>{formatCrmFieldValue(person.phone || person.mobile)}</span>
+                <span>{formatCrmFieldValue(person.email)}</span>
+              </article>
+            ))}</section> : null}
+            {crmCustomFields.length ? <section className="crm-related-data"><h4>Individuelle Felder</h4>{crmCustomFields.map((field, index) => (
+              <div className="crm-related-card" key={`field-${index}`}><strong>{formatCrmFieldValue(field.field_name || field.fieldName)}</strong><span>{formatCrmFieldValue(field.field_value || field.fieldValue)}</span></div>
+            ))}</section> : null}
+            {crmNotes.length ? <section className="crm-related-data"><h4>Firmennotizen</h4>{crmNotes.map((entry, index) => (
+              <article className="crm-related-card" key={`note-${index}`}><p>{formatCrmFieldValue(entry.text || entry.note)}</p><span>{formatCrmFieldValue(entry.created_at || entry.createdAt)}</span></article>
+            ))}</section> : null}
+            {crmCalls.length ? <section className="crm-related-data"><h4>Frühere CRM-Anrufe</h4>{crmCalls.map((entry, index) => (
+              <article className="crm-related-card" key={`call-${index}`}><strong>{formatCrmFieldValue(entry.outcome || entry.result || "Anruf")}</strong><span>{formatCrmFieldValue(entry.called_at || entry.created_at)}</span><p>{formatCrmFieldValue(entry.notes || entry.summary)}</p></article>
+            ))}</section> : null}
+            {crmEmails.length ? <section className="crm-related-data"><h4>CRM-E-Mails</h4>{crmEmails.map((entry, index) => (
+              <article className="crm-related-card" key={`email-${index}`}><strong>{formatCrmFieldValue(entry.subject || "E-Mail")}</strong><span>{formatCrmFieldValue(entry.sent_at || entry.created_at)} · {formatCrmFieldValue(entry.to || entry.recipient)}</span><p>{formatCrmFieldValue(entry.body || entry.content)}</p></article>
+            ))}</section> : null}
+            {crmDocuments.length ? <section className="crm-related-data"><h4>Dokumente</h4>{crmDocuments.map((document, index) => {
+              const content = typeof document.content === "string" ? document.content : "";
+              const rawType = typeof document.content_type === "string" ? document.content_type : "application/octet-stream";
+              const contentType = /^[\w.+-]+\/[\w.+-]+$/.test(rawType) ? rawType : "application/octet-stream";
+              const fileName = formatCrmFieldValue(document.filename || document.name || `Dokument ${index + 1}`);
+              return <article className="crm-related-card" key={`document-${index}`}>
+              return <article className="crm-related-card" key={`document-${index}`}>
+                <strong>{fileName}</strong>
+                <span>{formatCrmFieldValue(document.content_type)}</span>
+                {content ? <a href={`data:${contentType};base64,${content}`} target="_blank" rel="noreferrer">Datei öffnen</a> : <span>Kein Dateiinhalt übertragen</span>}
+              </article>;
+            })}</section> : null}
+          </div>
+
+          <div className="detail-section" hidden={detailTab !== "products"}>
+            <section className="crm-related-data">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+                <div>
+                  <h4>Bestehende Produkte</h4>
+                  <p className="subtle">Hier stehen bereits laufende oder abgeschlossene Verträge. Der Gesamtbeitrag wird auf ein Jahr hochgerechnet.</p>
+                </div>
+                <button className="btn" onClick={() => handleOpenProductModal()}>+Produkt hinzufügen</button>
+              </div>
+              {productDrafts.length === 0 ? (
+                <p className="subtle">Noch keine Produkte hinterlegt.</p>
+              ) : (
+                <div style={{ overflowX: "auto", marginBottom: "1.5rem" }}>
+                  <table className="contacts-table" style={{ width: "100%", minWidth: "1000px" }}>
+                    <thead>
+                      <tr>
+                        <th>Kategorie</th>
+                        <th>Produktname</th>
+                        <th>Versicherungsunternehmen</th>
+                        <th>Vertragsnummer</th>
+                        <th>Beitrag (€)</th>
+                        <th>Zahlungsweise</th>
+                        <th>Jahresbeitrag</th>
+                        <th>Beginn</th>
+                        <th>Ablauf</th>
+                        <th style={{ width: "80px", textAlign: "center" }}>Aktionen</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {productDrafts.map((product, index) => {
+                        const annualContribution = calculateAnnualContribution(product.premium, product.paymentMethod);
+                        return (
+                          <tr key={product.id}>
+                            <td>{product.category}</td>
+                            <td><strong>{product.label}</strong></td>
+                            <td>{product.insurer || "–"}</td>
+                            <td>{product.contractNumber || "–"}</td>
+                            <td>{formatCurrencyEUR(parseEuroAmount(product.premium) || 0)}</td>
+                            <td>{PAYMENT_FREQUENCIES.find((f) => f.value === product.paymentMethod)?.label || product.paymentMethod}</td>
+                            <td>{formatCurrencyEUR(annualContribution)}</td>
+                            <td>{product.startDate ? new Date(product.startDate).toLocaleDateString("de-DE") : "–"}</td>
+                            <td>{product.endDate ? new Date(product.endDate).toLocaleDateString("de-DE") : "–"}</td>
+                            <td style={{ textAlign: "center" }}>
+                              <button
+                                className="btn-small ghost"
+                                onClick={() => handleOpenProductModal(index)}
+                                title="Bearbeiten"
+                                style={{ marginRight: "0.5rem" }}
+                              >
+                                ✎
+                              </button>
+                              <button
+                                className="btn-small ghost danger"
+                                onClick={() => handleDeleteProduct(index)}
+                                title="Löschen"
+                              >
+                                ⊘
+                              </button>
+                            </td>
                           </tr>
-                        </thead>
-                        <tbody>
-                          {productDrafts.map((product, index) => {
-                            const annualContribution = calculateAnnualContribution(product.premium, product.paymentMethod);
-                            return (
-                              <tr key={product.id}>
-                                <td>{product.category}</td>
-                                <td><strong>{product.label}</strong></td>
-                                <td>{product.contractNumber || "–"}</td>
-                                <td>{formatCurrencyEUR(parseEuroAmount(product.premium) || 0)}</td>
-                                <td>{PAYMENT_FREQUENCIES.find((f) => f.value === product.paymentMethod)?.label || product.paymentMethod}</td>
-                                <td>{formatCurrencyEUR(annualContribution)}</td>
-                                <td>{product.startDate ? new Date(product.startDate).toLocaleDateString("de-DE") : "–"}</td>
-                                <td>{product.endDate ? new Date(product.endDate).toLocaleDateString("de-DE") : "–"}</td>
-                                <td style={{ textAlign: "center" }}>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveProducts}>Produkte speichern</button></div>
+            </section>
+
+            <section className="crm-related-data top-gap">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+                <div>
+                  <h4>Angebote</h4>
+                  <p className="subtle">Wird ein Angebot als policiert markiert, wird daraus automatisch ein bestehendes Produkt. Das Angebot bleibt hier als Verlauf erhalten.</p>
+                </div>
+                <button className="btn" onClick={() => handleOpenOfferModal()}>+Angebot hinzufügen</button>
+              </div>
+              {offerDrafts.length === 0 ? (
+                <p className="subtle">Noch keine Angebote hinterlegt.</p>
+              ) : (
+                <div style={{ overflowX: "auto", marginBottom: "1.5rem" }}>
+                  <table className="contacts-table" style={{ width: "100%", minWidth: "900px" }}>
+                    <thead>
+                      <tr>
+                        <th>Kategorie</th>
+                        <th>Produktname</th>
+                        <th>Beitrag (€)</th>
+                        <th>Zahlungsweise</th>
+                        <th>Jahresbeitrag</th>
+                        <th>Provision</th>
+                        <th>Status</th>
+                        <th>Beginn</th>
+                        <th>Ablauf</th>
+                        <th style={{ width: "80px", textAlign: "center" }}>Aktionen</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {offerDrafts.map((offer, index) => {
+                        const locked = Boolean(offer.convertedProductId);
+                        const annualContribution = calculateAnnualContribution(offer.premium, offer.paymentMethod);
+                        const statusLabels: Record<LeadOfferDetail["status"], string> = {
+                          "open": "Offen",
+                          "accepted": "Angenommen",
+                          "policied": "Policiert",
+                          "rejected": "Abgelehnt",
+                        };
+                        return (
+                          <tr key={offer.id} style={{ opacity: locked ? 0.6 : 1 }}>
+                            <td>{offer.category}</td>
+                            <td><strong>{offer.label}</strong></td>
+                            <td>{offer.premium ? formatCurrencyEUR(parseEuroAmount(offer.premium) || 0) : "–"}</td>
+                            <td>{PAYMENT_FREQUENCIES.find((f) => f.value === offer.paymentMethod)?.label || offer.paymentMethod}</td>
+                            <td>{offer.premium ? formatCurrencyEUR(annualContribution) : "–"}</td>
+                            <td>{offer.expectedCommissionEUR ? formatCurrencyEUR(offer.expectedCommissionEUR) : "–"}</td>
+                            <td><strong>{statusLabels[offer.status]}</strong></td>
+                            <td>{offer.startDate ? new Date(offer.startDate).toLocaleDateString("de-DE") : "–"}</td>
+                            <td>{offer.endDate ? new Date(offer.endDate).toLocaleDateString("de-DE") : "–"}</td>
+                            <td style={{ textAlign: "center" }}>
+                              {!locked && (
+                                <>
                                   <button
                                     className="btn-small ghost"
-                                    onClick={() => handleOpenProductModal(index)}
+                                    onClick={() => handleOpenOfferModal(index)}
                                     title="Bearbeiten"
                                     style={{ marginRight: "0.5rem" }}
                                   >
@@ -2954,249 +3036,170 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                                   </button>
                                   <button
                                     className="btn-small ghost danger"
-                                    onClick={() => handleDeleteProduct(index)}
+                                    onClick={() => handleDeleteOffer(index)}
                                     title="Löschen"
                                   >
                                     ⊘
                                   </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveProducts}>Produkte speichern</button></div>
-                </section>
-
-                <section className="crm-related-data top-gap">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-                    <div>
-                      <h4>Angebote</h4>
-                      <p className="subtle">Wird ein Angebot als policiert markiert, wird daraus automatisch ein bestehendes Produkt. Das Angebot bleibt hier als Verlauf erhalten.</p>
-                    </div>
-                    <button className="btn" onClick={() => handleOpenOfferModal()}>+Angebot hinzufügen</button>
-                  </div>
-                  {offerDrafts.length === 0 ? (
-                    <p className="subtle">Noch keine Angebote hinterlegt.</p>
-                  ) : (
-                    <div style={{ overflowX: "auto", marginBottom: "1.5rem" }}>
-                      <table className="contacts-table" style={{ width: "100%", minWidth: "900px" }}>
-                        <thead>
-                          <tr>
-                            <th>Kategorie</th>
-                            <th>Produktname</th>
-                            <th>Beitrag (€)</th>
-                            <th>Zahlungsweise</th>
-                            <th>Jahresbeitrag</th>
-                            <th>Provision</th>
-                            <th>Status</th>
-                            <th>Beginn</th>
-                            <th>Ablauf</th>
-                            <th style={{ width: "80px", textAlign: "center" }}>Aktionen</th>
+                                </>
+                              )}
+                            </td>
                           </tr>
-                        </thead>
-                        <tbody>
-                          {offerDrafts.map((offer, index) => {
-                            const locked = Boolean(offer.convertedProductId);
-                            const annualContribution = calculateAnnualContribution(offer.premium, offer.paymentMethod);
-                            const statusLabels: Record<LeadOfferDetail["status"], string> = {
-                              "open": "Offen",
-                              "accepted": "Angenommen",
-                              "policied": "Policiert",
-                              "rejected": "Abgelehnt",
-                            };
-                            return (
-                              <tr key={offer.id} style={{ opacity: locked ? 0.6 : 1 }}>
-                                <td>{offer.category}</td>
-                                <td><strong>{offer.label}</strong></td>
-                                <td>{offer.premium ? formatCurrencyEUR(parseEuroAmount(offer.premium) || 0) : "–"}</td>
-                                <td>{PAYMENT_FREQUENCIES.find((f) => f.value === offer.paymentMethod)?.label || offer.paymentMethod}</td>
-                                <td>{offer.premium ? formatCurrencyEUR(annualContribution) : "–"}</td>
-                                <td>{offer.expectedCommissionEUR ? formatCurrencyEUR(offer.expectedCommissionEUR) : "–"}</td>
-                                <td><strong>{statusLabels[offer.status]}</strong></td>
-                                <td>{offer.startDate ? new Date(offer.startDate).toLocaleDateString("de-DE") : "–"}</td>
-                                <td>{offer.endDate ? new Date(offer.endDate).toLocaleDateString("de-DE") : "–"}</td>
-                                <td style={{ textAlign: "center" }}>
-                                  {!locked && (
-                                    <>
-                                      <button
-                                        className="btn-small ghost"
-                                        onClick={() => handleOpenOfferModal(index)}
-                                        title="Bearbeiten"
-                                        style={{ marginRight: "0.5rem" }}
-                                      >
-                                        ✎
-                                      </button>
-                                      <button
-                                        className="btn-small ghost danger"
-                                        onClick={() => handleDeleteOffer(index)}
-                                        title="Löschen"
-                                      >
-                                        ⊘
-                                      </button>
-                                    </>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveOffers}>Angebote speichern</button></div>
-                </section>
-              </div>
-
-              <div className="detail-section" hidden={detailTab !== "history"}>
-                <h4>Interaktionshistorie</h4>
-                <div className="activity-timeline">
-                  {(selectedLead.activities || []).map((activity) => (
-                    <div key={activity.id} className="activity-item"><div className="activity-date">{formatDate(activity.createdAt)}</div><div className="activity-content">{activity.message}</div></div>
-                  ))}
-                  {((data.reports || []).filter((r) => reportMatchesLead(r, selectedLead)) || [])
-                    .sort((a, b) => Date.parse(b.conversationDate || "0") - Date.parse(a.conversationDate || "0"))
-                    .map((report) => (
-                      <div key={report.id} className="activity-item">
-                        <div className="activity-date">{formatDate(report.conversationDate)}</div>
-                        <div className="activity-content">
-                          <div className="activity-outcome">{formatReportResult(report)}</div>
-                          <div className="activity-summary">{report.summary || "(Keine Notiz)"}</div>
-                          {report.appointmentAt && (
-                            <div className="activity-appointment">
-                              📅 Termin: {formatDate(report.appointmentAt)}
-                            </div>
-                          )}
-                          {report.nextCallAt ? <div className="subtle">Vereinbarter Rückruf: {formatDate(report.nextCallAt)}</div> : null}
-                          <button className="btn-small ghost" onClick={() => openReportDetail(report)}>Anrufdetails</button>
-                        </div>
-                      </div>
-                    ))}
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
-              </div>
+              )}
+              <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveOffers}>Angebote speichern</button></div>
+            </section>
+          </div>
 
-              <div className="detail-section" hidden={detailTab !== "tasks"}>
-                <h4>Notizen</h4>
-                {selectedLead.note ? <div className="activity-item"><div className="activity-content">{selectedLead.note}</div></div> : null}
-                {(selectedLead.notes || []).map((note) => (
-                  <div className="activity-item" key={note.id}>
-                    <div className="activity-date">{formatDate(note.createdAt)}</div>
-                    <div className="activity-content">{note.text}</div>
+          <div className="detail-section" hidden={detailTab !== "history"}>
+            <h4>Interaktionshistorie</h4>
+            <div className="activity-timeline">
+              {(selectedLead.activities || []).map((activity) => (
+                <div key={activity.id} className="activity-item"><div className="activity-date">{formatDate(activity.createdAt)}</div><div className="activity-content">{activity.message}</div></div>
+              ))}
+              {((data.reports || []).filter((r) => reportMatchesLead(r, selectedLead)) || [])
+                .sort((a, b) => Date.parse(b.conversationDate || "0") - Date.parse(a.conversationDate || "0"))
+                .map((report) => (
+                  <div key={report.id} className="activity-item">
+                    <div className="activity-date">{formatDate(report.conversationDate)}</div>
+                    <div className="activity-content">
+                      <div className="activity-outcome">{formatReportResult(report)}</div>
+                      <div className="activity-summary">{report.summary || "(Keine Notiz)"}</div>
+                      {report.appointmentAt && (
+                        <div className="activity-appointment">
+                          📅 Termin: {formatDate(report.appointmentAt)}
+                        </div>
+                      )}
+                      {report.nextCallAt ? <div className="subtle">Vereinbarter Rückruf: {formatDate(report.nextCallAt)}</div> : null}
+                      <button className="btn-small ghost" onClick={() => openReportDetail(report)}>Anrufdetails</button>
+                    </div>
                   </div>
                 ))}
-                <textarea
-                  placeholder="Neue Notiz hinzufügen..."
-                  className="notes-input"
-                  value={leadNoteDraft}
-                  onChange={(event) => setLeadNoteDraft(event.target.value)}
-                />
-                <div className="detail-actions-row">
-                  <button className="btn" disabled={busy || !leadNoteDraft.trim()} onClick={() => void handleSaveNote(selectedLead.id, leadNoteDraft)}>
-                    Notiz hinzufügen
-                  </button>
-                </div>
-              </div>
-
-              <div className="detail-section" hidden={detailTab !== "tasks"}>
-                <h4>Aufgaben</h4>
-                <div className="task-form-grid">
-                  <input
-                    type="text"
-                    className="input"
-                    placeholder="Neue Aufgabe..."
-                    value={leadTaskTitleDraft}
-                    onChange={(event) => setLeadTaskTitleDraft(event.target.value)}
-                  />
-                  <input
-                    type="datetime-local"
-                    className="input"
-                    value={leadTaskDueAtDraft}
-                    onChange={(event) => setLeadTaskDueAtDraft(event.target.value)}
-                  />
-                  <select className="input" value={leadTaskAssignee} onChange={(event) => setLeadTaskAssignee(event.target.value as "user" | "gloria")}>
-                    <option value="user">Zuständig: Benutzer</option>
-                    <option value="gloria">Gloria einbeziehen</option>
-                  </select>
-                  <button className="btn" disabled={busy || !leadTaskTitleDraft.trim() || (leadTaskAssignee === "gloria" && !leadTaskDueAtDraft)} onClick={() => void handleAddLeadTask()}>
-                    Aufgabe anlegen
-                  </button>
-                </div>
-                {leadTaskAssignee === "gloria" ? <p className="subtle">Gloria ruft zum Fälligkeitszeitpunkt automatisch an. Bitte Datum und Uhrzeit festlegen.</p> : null}
-                <div className="tasks-list top-gap">
-                  {(selectedLead.tasks || []).length === 0 ? (
-                    <p className="subtle">Keine Aufgaben vorhanden</p>
-                  ) : (
-                    (selectedLead.tasks || []).map((task) => (
-                      <div key={task.id} className="task-card compact">
-                        <div className="task-content">
-                          <strong>{task.title}</strong>
-                          <div className="subtle">Zuständig: {task.assignee === "gloria" ? "Gloria" : "Benutzer"}</div>
-                          {task.scheduledAt ? <div className="subtle">Anruf von Gloria gestartet: {formatDate(task.scheduledAt)}</div> : null}
-                          <div className="subtle">{task.dueAt ? `Fällig: ${formatDate(task.dueAt)}` : "Ohne Fälligkeitsdatum"}</div>
-                          <div className="subtle">Status: {task.status === "done" ? "Erledigt" : "Offen"}</div>
-                        </div>
-                        {task.status !== "done" ? (
-                          <div className="task-actions">
-                            <button className="btn-small" disabled={busy} onClick={() => void handleCompleteLeadTask(task.id)}>
-                              Erledigt
-                            </button>
-                          </div>
-                        ) : null}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div className="detail-section" hidden={detailTab !== "communication"}>
-                <h4>Kommunikation</h4>
-                <div className="task-form-grid">
-                  <input
-                    type="text"
-                    className="input"
-                    placeholder="Betreff"
-                    value={outlookSubjectDraft}
-                    onChange={(event) => setOutlookSubjectDraft(event.target.value)}
-                  />
-                  <input
-                    type="email"
-                    className="input"
-                    placeholder="Empfänger"
-                    value={outlookToDraft}
-                    onChange={(event) => setOutlookToDraft(event.target.value)}
-                  />
-                  <button className="btn" disabled={busy || !outlookSubjectDraft.trim()} onClick={() => void handleAddOutlookEmail()}>
-                    Mail protokollieren
-                  </button>
-                </div>
-                <textarea
-                  placeholder="Inhalt / Gesprächsnotiz zur E-Mail"
-                  className="notes-input top-gap"
-                  value={outlookBodyDraft}
-                  onChange={(event) => setOutlookBodyDraft(event.target.value)}
-                />
-                <div className="activity-timeline top-gap">
-                  {(selectedLead.emailHistory || []).length === 0 ? (
-                    <p className="subtle">Keine Kommunikationshistorie vorhanden</p>
-                  ) : (
-                    (selectedLead.emailHistory || []).map((entry) => (
-                      <div key={entry.id} className="activity-item">
-                        <div className="activity-date">{formatDate(entry.sentAt || entry.createdAt)}</div>
-                        <div className="activity-content">
-                          <div className="activity-outcome">{entry.source === "outlook" ? "Outlook" : "Gloria"}: {entry.subject}</div>
-                          {entry.to ? <div className="activity-summary">An: {entry.to}</div> : null}
-                          {entry.body ? <div className="activity-summary">{entry.body}</div> : null}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
             </div>
           </div>
-        )}
+
+          <div className="detail-section" hidden={detailTab !== "tasks"}>
+            <h4>Notizen</h4>
+            {selectedLead.note ? <div className="activity-item"><div className="activity-content">{selectedLead.note}</div></div> : null}
+            {(selectedLead.notes || []).map((note) => (
+              <div className="activity-item" key={note.id}>
+                <div className="activity-date">{formatDate(note.createdAt)}</div>
+                <div className="activity-content">{note.text}</div>
+              </div>
+            ))}
+            <textarea
+              placeholder="Neue Notiz hinzufügen..."
+              className="notes-input"
+              value={leadNoteDraft}
+              onChange={(event) => setLeadNoteDraft(event.target.value)}
+            />
+            <div className="detail-actions-row">
+              <button className="btn" disabled={busy || !leadNoteDraft.trim()} onClick={() => void handleSaveNote(selectedLead.id, leadNoteDraft)}>
+                Notiz hinzufügen
+              </button>
+            </div>
+          </div>
+
+          <div className="detail-section" hidden={detailTab !== "tasks"}>
+            <h4>Aufgaben</h4>
+            <div className="task-form-grid">
+              <input
+                type="text"
+                className="input"
+                placeholder="Neue Aufgabe..."
+                value={leadTaskTitleDraft}
+                onChange={(event) => setLeadTaskTitleDraft(event.target.value)}
+              />
+              <input
+                type="datetime-local"
+                className="input"
+                value={leadTaskDueAtDraft}
+                onChange={(event) => setLeadTaskDueAtDraft(event.target.value)}
+              />
+              <select className="input" value={leadTaskAssignee} onChange={(event) => setLeadTaskAssignee(event.target.value as "user" | "gloria")}>
+                <option value="user">Zuständig: Benutzer</option>
+                <option value="gloria">Gloria einbeziehen</option>
+              </select>
+              <button className="btn" disabled={busy || !leadTaskTitleDraft.trim() || (leadTaskAssignee === "gloria" && !leadTaskDueAtDraft)} onClick={() => void handleAddLeadTask()}>
+                Aufgabe anlegen
+              </button>
+            </div>
+            {leadTaskAssignee === "gloria" ? <p className="subtle">Gloria ruft zum Fälligkeitszeitpunkt automatisch an. Bitte Datum und Uhrzeit festlegen.</p> : null}
+            <div className="tasks-list top-gap">
+              {(selectedLead.tasks || []).length === 0 ? (
+                <p className="subtle">Keine Aufgaben vorhanden</p>
+              ) : (
+                (selectedLead.tasks || []).map((task) => (
+                  <div key={task.id} className="task-card compact">
+                    <div className="task-content">
+                      <strong>{task.title}</strong>
+                      <div className="subtle">Zuständig: {task.assignee === "gloria" ? "Gloria" : "Benutzer"}</div>
+                      {task.scheduledAt ? <div className="subtle">Anruf von Gloria gestartet: {formatDate(task.scheduledAt)}</div> : null}
+                      <div className="subtle">{task.dueAt ? `Fällig: ${formatDate(task.dueAt)}` : "Ohne Fälligkeitsdatum"}</div>
+                      <div className="subtle">Status: {task.status === "done" ? "Erledigt" : "Offen"}</div>
+                    </div>
+                    {task.status !== "done" ? (
+                      <div className="task-actions">
+                        <button className="btn-small" disabled={busy} onClick={() => void handleCompleteLeadTask(task.id)}>
+                          Erledigt
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="detail-section" hidden={detailTab !== "communication"}>
+            <h4>Kommunikation</h4>
+            <div className="task-form-grid">
+              <input
+                type="text"
+                className="input"
+                placeholder="Betreff"
+                value={outlookSubjectDraft}
+                onChange={(event) => setOutlookSubjectDraft(event.target.value)}
+              />
+              <input
+                type="email"
+                className="input"
+                placeholder="Empfänger"
+                value={outlookToDraft}
+                onChange={(event) => setOutlookToDraft(event.target.value)}
+              />
+              <button className="btn" disabled={busy || !outlookSubjectDraft.trim()} onClick={() => void handleAddOutlookEmail()}>
+                Mail protokollieren
+              </button>
+            </div>
+            <textarea
+              placeholder="Inhalt / Gesprächsnotiz zur E-Mail"
+              className="notes-input top-gap"
+              value={outlookBodyDraft}
+              onChange={(event) => setOutlookBodyDraft(event.target.value)}
+            />
+            <div className="activity-timeline top-gap">
+              {(selectedLead.emailHistory || []).length === 0 ? (
+                <p className="subtle">Keine Kommunikationshistorie vorhanden</p>
+              ) : (
+                (selectedLead.emailHistory || []).map((entry) => (
+                  <div key={entry.id} className="activity-item">
+                    <div className="activity-date">{formatDate(entry.sentAt || entry.createdAt)}</div>
+                    <div className="activity-content">
+                      <div className="activity-outcome">{entry.source === "outlook" ? "Outlook" : "Gloria"}: {entry.subject}</div>
+                      {entry.to ? <div className="activity-summary">An: {entry.to}</div> : null}
+                      {entry.body ? <div className="activity-summary">{entry.body}</div> : null}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -3760,7 +3763,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       ) : null}
 
       {showProductModal && (
-        <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) handleCloseProductModal(); }}>
+        <div className="modal-overlay">
           <div className="modal">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
               <h3 style={{ margin: 0 }}>{editingProductIndex !== null ? "Produkt bearbeiten" : "Neues Produkt"}</h3>
@@ -3783,6 +3786,15 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                   value={newProductDraft.label}
                   onChange={(event) => setNewProductDraft((current) => ({ ...current, label: event.target.value }))}
                   placeholder="z.B. Premium Versicherungspaket"
+                />
+              </label>
+              <label>
+                Gesellschaft/Versicherungsunternehmen
+                <input
+                  className="input"
+                  value={newProductDraft.insurer}
+                  onChange={(event) => setNewProductDraft((current) => ({ ...current, insurer: event.target.value }))}
+                  placeholder="z.B. Allianz, AOK"
                 />
               </label>
               <label>
@@ -3841,6 +3853,16 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                   onChange={(event) => setNewProductDraft((current) => ({ ...current, endDate: event.target.value }))}
                 />
               </label>
+              <label>
+                Notizen
+                <textarea
+                  className="input"
+                  value={newProductDraft.notes}
+                  onChange={(event) => setNewProductDraft((current) => ({ ...current, notes: event.target.value }))}
+                  placeholder="Optionale Notizen zum Produkt"
+                  style={{ minHeight: "80px", resize: "vertical" }}
+                />
+              </label>
             </div>
             <div className="detail-actions-row" style={{ marginTop: "1.5rem", justifyContent: "flex-end", gap: "0.75rem" }}>
               <button className="btn ghost" onClick={handleCloseProductModal}>Abbrechen</button>
@@ -3853,7 +3875,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       )}
 
       {showOfferModal && (
-        <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) handleCloseOfferModal(); }}>
+        <div className="modal-overlay">
           <div className="modal">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
               <h3 style={{ margin: 0 }}>{editingOfferIndex !== null ? "Angebot bearbeiten" : "Neues Angebot"}</h3>
@@ -5148,6 +5170,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         .gloria-crm .calendar-agenda h4 { color: #556d85; padding-bottom: 0.75rem; border-bottom: 1px solid #e7edf4; }
         .gloria-crm .detail-overlay, .gloria-crm .reschedule-overlay { position: fixed; inset: 0; background: rgba(13,32,53,0.42); z-index: 120; display: flex; justify-content: flex-end; }
         .gloria-crm .contact-detail-panel { position: relative; height: 100%; width: min(780px,100%); max-width: 100vw; box-shadow: -12px 0 40px rgba(13,32,53,0.18); }
+        .gloria-crm .contact-detail-panel.full-page-detail { position: fixed; inset: 0; width: 100%; max-width: 100vw; box-shadow: none; background: #ffffff; z-index: 130; }
         .gloria-crm .contact-detail-panel .subnav { margin: 1rem 1.5rem 0; }
         .gloria-crm .detail-header { background: #f8fafd; }
         .gloria-crm .detail-body { gap: 1.5rem; }
