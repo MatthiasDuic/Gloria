@@ -509,7 +509,7 @@ export function normalizeLeadOffers(input: unknown): LeadOfferDetail[] | undefin
         createdAt: typeof offer.createdAt === "string" && offer.createdAt ? offer.createdAt : new Date().toISOString(),
       };
     })
-    .filter((entry): entry is LeadOfferDetail => Boolean(entry));
+    .filter((entry) => entry !== null);
   return next.length ? next : undefined;
 }
 
