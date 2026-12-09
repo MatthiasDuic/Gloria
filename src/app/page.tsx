@@ -1,6 +1,6 @@
 "use client";
 
-import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, getCallWorkspaceData, type CrmCalendarEntry } from "@/lib/crm-helpers";
+import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, getCallWorkspaceData, isLeadCustomer, type CrmCalendarEntry } from "@/lib/crm-helpers";
 import GloriaAppShell, { type GloriaAppView } from "@/components/GloriaAppShell";
 import GloriaCalendar from "@/components/GloriaCalendar";
 
@@ -947,6 +947,7 @@ export default function HomePage() {
     calendarFeedToken?: string;
     selectedVoiceId?: string;
     allowedPlaybookTopics?: string[];
+    canCallPrivateCustomers?: boolean;
   };
 
   type AdminUserCampaignTopics = {
@@ -972,6 +973,7 @@ export default function HomePage() {
     phoneNumbers?: ManagedPhoneNumber[];
     selectedVoiceId?: string;
     allowedPlaybookTopics?: string[];
+    canCallPrivateCustomers?: boolean;
   };
 
   type ManagedPhoneNumber = {
@@ -1011,6 +1013,8 @@ export default function HomePage() {
   const [anrufEinzelfirmaTopic, setAnrufEinzelfirmaTopic] = useState<Topic>(TOPICS[0]);
   const [anrufEinzelfirmaFromOptions, setAnrufEinzelfirmaFromOptions] = useState<Array<{ id?: string; number: string; label: string }>>([]);
   const [anrufEinzelfirmaFrom, setAnrufEinzelfirmaFrom] = useState("");
+  const [privateCustomerLeadId, setPrivateCustomerLeadId] = useState("");
+  const [privateCustomerPhone, setPrivateCustomerPhone] = useState("");
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [adminUserCampaignTopics, setAdminUserCampaignTopics] = useState<AdminUserCampaignTopics[]>([]);
@@ -1032,6 +1036,7 @@ export default function HomePage() {
   const [newRole, setNewRole] = useState<"master" | "user">("user");
   const [newAllPlaybookTopics, setNewAllPlaybookTopics] = useState(true);
   const [newAllowedPlaybookTopics, setNewAllowedPlaybookTopics] = useState<string[]>([]);
+  const [newCanCallPrivateCustomers, setNewCanCallPrivateCustomers] = useState(false);
   const [newPhoneUserId, setNewPhoneUserId] = useState("");
   const [newPhoneNumber, setNewPhoneNumber] = useState("");
   const [newPhoneLabel, setNewPhoneLabel] = useState("");
@@ -1053,6 +1058,7 @@ export default function HomePage() {
     selectedVoiceId: string;
     allowedPlaybookTopics: string[];
     allPlaybookTopics: boolean;
+    canCallPrivateCustomers: boolean;
   } | null>(null);
   const [notice, setNotice] = useState("Dashboard wird geladen ...");
   const [loading, setLoading] = useState(true);
@@ -1073,6 +1079,20 @@ export default function HomePage() {
   }>>([]);
   const [transcriptLoading, setTranscriptLoading] = useState(false);
   const [transcriptSource, setTranscriptSource] = useState<"transcript_events" | "conversation_events" | "none">("none");
+
+  const canSeePrivateCustomerCalls = currentUser?.role === "master" || currentUser?.canCallPrivateCustomers === true;
+  const privateCustomerLeads = useMemo(
+    () => data.leads.filter((lead) => isLeadCustomer(lead) && lead.customerKind === "privat"),
+    [data.leads],
+  );
+  const selectedPrivateCustomer = privateCustomerLeads.find((lead) => lead.id === privateCustomerLeadId);
+  const privateCustomerPhoneOptions = selectedPrivateCustomer
+    ? Array.from(new Set([
+      selectedPrivateCustomer.directDial,
+      selectedPrivateCustomer.phone,
+      ...(selectedPrivateCustomer.additionalPhones || []),
+    ].map((number) => number?.trim()).filter((number): number is string => Boolean(number))))
+    : [];
 
   useEffect(() => {
     const callSid = selectedReport?.callSid?.trim();
@@ -2199,6 +2219,39 @@ export default function HomePage() {
     }
   }
 
+  async function startPrivateCustomerCall() {
+    if (!selectedPrivateCustomer || !privateCustomerPhone) {
+      setNotice("Bitte wählen Sie einen Privatkunden mit gespeicherter Telefonnummer aus.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const selectedFrom = anrufEinzelfirmaFromOptions.find((option) => option.number === anrufEinzelfirmaFrom);
+      const response = await fetch("/api/telnyx/test-call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          privateCustomerLeadId: selectedPrivateCustomer.id,
+          to: privateCustomerPhone,
+          topic: anrufEinzelfirmaTopic,
+          from: anrufEinzelfirmaFrom || undefined,
+          phoneNumberId: selectedFrom?.id,
+        }),
+      });
+      const payload = (await response.json()) as { error?: string; sid?: string; message?: string };
+      if (!response.ok) {
+        throw new Error(payload.error || "Privatkundenanruf konnte nicht gestartet werden.");
+      }
+
+      setNotice(`${payload.message || "Privatkundenanruf gestartet."}${payload.sid ? ` SID: ${payload.sid}` : ""}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Privatkundenanruf fehlgeschlagen.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function deleteReport(reportId: string) {
     if (!confirm("Report wirklich komplett löschen? Diese Aktion kann nicht rückgängig gemacht werden.")) {
       return;
@@ -2318,6 +2371,7 @@ export default function HomePage() {
           gesellschaft: newGesellschaft,
           role: newRole,
           allowedPlaybookTopics: newRole === "master" || newAllPlaybookTopics ? [] : newAllowedPlaybookTopics,
+          canCallPrivateCustomers: newRole === "user" && newCanCallPrivateCustomers,
         }),
       });
 
@@ -2337,6 +2391,7 @@ export default function HomePage() {
       setNewRole("user");
       setNewAllPlaybookTopics(true);
       setNewAllowedPlaybookTopics([]);
+      setNewCanCallPrivateCustomers(false);
       setNotice("Benutzer erfolgreich erstellt.");
       await loadSessionAndAdminData();
     } catch (error) {
@@ -2506,6 +2561,7 @@ export default function HomePage() {
       selectedVoiceId: user.selectedVoiceId || "",
       allowedPlaybookTopics: user.allowedPlaybookTopics || [],
       allPlaybookTopics: user.role === "master" || !user.allowedPlaybookTopics?.length,
+      canCallPrivateCustomers: user.canCallPrivateCustomers === true,
     });
   }
 
@@ -2542,6 +2598,7 @@ export default function HomePage() {
         allowedPlaybookTopics: editDraft.role === "master" || editDraft.allPlaybookTopics
           ? []
           : Array.from(new Set(editDraft.allowedPlaybookTopics.map((topic) => topic.trim()).filter(Boolean))),
+        canCallPrivateCustomers: editDraft.role === "user" && editDraft.canCallPrivateCustomers,
       };
       if (editDraft.password) userPayload.password = editDraft.password;
 
@@ -2877,6 +2934,75 @@ export default function HomePage() {
             </button>
           </div>
         </CollapsiblePanel>
+
+        {canSeePrivateCustomerCalls ? (
+          <CollapsiblePanel title="Privatkunden anrufen" defaultOpen={false}>
+            <p className="subtle">Wählen Sie einen Privatkunden aus Ihrem Kundenbestand. Telefonnummer und Kundendaten werden direkt aus der Kundenakte übernommen.</p>
+            {privateCustomerLeads.length === 0 ? (
+              <p className="subtle">In Ihrem Kundenbestand sind keine Privatkunden vorhanden.</p>
+            ) : (
+              <>
+                <div className="field-grid">
+                  <div>
+                    <label>Privatkunde</label>
+                    <select
+                      value={privateCustomerLeadId}
+                      onChange={(event) => {
+                        const lead = privateCustomerLeads.find((customer) => customer.id === event.target.value);
+                        setPrivateCustomerLeadId(lead?.id || "");
+                        const numbers = lead ? [
+                          lead.directDial,
+                          lead.phone,
+                          ...(lead.additionalPhones || []),
+                        ].map((number) => number?.trim()).filter((number): number is string => Boolean(number)) : [];
+                        setPrivateCustomerPhone(Array.from(new Set(numbers))[0] || "");
+                      }}
+                    >
+                      <option value="">Privatkunde auswählen</option>
+                      {privateCustomerLeads.map((lead) => (
+                        <option key={lead.id} value={lead.id}>
+                          {lead.company}{lead.addressCity ? ` · ${lead.addressCity}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label>Zielnummer</label>
+                    <select
+                      value={privateCustomerPhone}
+                      disabled={privateCustomerPhoneOptions.length === 0}
+                      onChange={(event) => setPrivateCustomerPhone(event.target.value)}
+                    >
+                      {privateCustomerPhoneOptions.length === 0 ? (
+                        <option value="">Keine Telefonnummer hinterlegt</option>
+                      ) : privateCustomerPhoneOptions.map((number) => (
+                        <option key={number} value={number}>{number}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label>Thema</label>
+                    <select value={anrufEinzelfirmaTopic} onChange={(event) => setAnrufEinzelfirmaTopic(event.target.value as Topic)}>
+                      {playbookTopicOptions.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
+                    </select>
+                  </div>
+                </div>
+                {selectedPrivateCustomer && privateCustomerPhoneOptions.length === 0 ? (
+                  <p className="subtle top-gap">Für diesen Privatkunden ist keine Telefonnummer hinterlegt.</p>
+                ) : null}
+                <div className="row top-gap">
+                  <button
+                    className="btn"
+                    onClick={() => void startPrivateCustomerCall()}
+                    disabled={busy || !selectedPrivateCustomer || !privateCustomerPhone}
+                  >
+                    {busy ? "Anruf startet ..." : "Privatkundenanruf starten"}
+                  </button>
+                </div>
+              </>
+            )}
+          </CollapsiblePanel>
+        ) : null}
 
         <CollapsiblePanel title="Manuelle Wiedervorlagen" defaultOpen>
           <p className="subtle">Nur Rückrufe aus hier gestarteten Einzelanrufen. CRM-Wiedervorlagen finden Sie im CRM unter Kampagnen → Follow-ups.</p>
@@ -3839,9 +3965,23 @@ export default function HomePage() {
                       ) : (
                         <div className="settings-permission-note top-gap">
                           <strong>Vollzugriff</strong>
-                          <span>Master-Nutzer sehen die Teamübersicht und können alle Kampagnenthemen verwenden.</span>
+                          <span>Master können alle Kampagnenthemen und Privatkunden-Funktionen verwenden.</span>
                         </div>
                       )}
+                      {newRole === "user" ? (
+                        <fieldset className="settings-permission-panel top-gap">
+                          <legend>Zusätzliche Berechtigungen</legend>
+                          <label className="settings-checkbox-label">
+                            <input
+                              className="settings-checkbox"
+                              type="checkbox"
+                              checked={newCanCallPrivateCustomers}
+                              onChange={(event) => setNewCanCallPrivateCustomers(event.target.checked)}
+                            />
+                            <span><strong>Privatkunden anrufen freigeben</strong><small>Der Nutzer kann Privatkunden aus dem eigenen Kundenbestand im Bereich „Anrufe“ auswählen.</small></span>
+                          </label>
+                        </fieldset>
+                      ) : null}
                       <div className="row top-gap">
                         <button className="btn" onClick={() => void createUserByAdmin()} disabled={busy}>Benutzer anlegen</button>
                       </div>
@@ -3888,6 +4028,9 @@ export default function HomePage() {
                                     </span>
                                     <small className="settings-role-detail">
                                       {entry.role === "master" ? "Teamzugriff" : entry.allowedPlaybookTopics?.length ? `${entry.allowedPlaybookTopics.length} Themen` : "Alle Themen"}
+                                    </small>
+                                    <small className="settings-role-detail">
+                                      {entry.role === "master" ? "Privatkunden-Anrufe verfügbar" : entry.canCallPrivateCustomers ? "Privatkunden-Anrufe freigegeben" : "Keine Privatkunden-Anrufe"}
                                     </small>
                                   </td>
                                   <td>
@@ -4035,9 +4178,23 @@ export default function HomePage() {
                                         ) : (
                                           <div className="settings-permission-note full-row">
                                             <strong>Vollzugriff</strong>
-                                            <span>Master-Nutzer sehen die Teamübersicht und können alle Kampagnenthemen verwenden.</span>
+                                            <span>Master können alle Kampagnenthemen und Privatkunden-Funktionen verwenden.</span>
                                           </div>
                                         )}
+                                        {editDraft.role === "user" ? (
+                                          <fieldset className="settings-permission-panel full-row">
+                                            <legend>Zusätzliche Berechtigungen</legend>
+                                            <label className="settings-checkbox-label">
+                                              <input
+                                                className="settings-checkbox"
+                                                type="checkbox"
+                                                checked={editDraft.canCallPrivateCustomers}
+                                                onChange={(event) => setEditDraft({ ...editDraft, canCallPrivateCustomers: event.target.checked })}
+                                              />
+                                              <span><strong>Privatkunden anrufen freigeben</strong><small>Der Nutzer kann Privatkunden aus dem eigenen Kundenbestand im Bereich „Anrufe“ auswählen.</small></span>
+                                            </label>
+                                          </fieldset>
+                                        ) : null}
                                         <div>
                                           <label>Passwort ändern (leer = unverändert)</label>
                                           <input type="password" value={editDraft.password} onChange={(e) => setEditDraft({ ...editDraft, password: e.target.value })} placeholder="Neues Passwort (mind. 6 Zeichen)" />

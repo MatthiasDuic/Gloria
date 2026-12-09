@@ -50,6 +50,7 @@ export interface AppUser {
   dataSourceStatement: string;
   selectedVoiceId: string;
   allowedPlaybookTopics: string[];
+  canCallPrivateCustomers: boolean;
   crmSavedViews: CrmSavedView[];
   crmUiPreferences: CrmUiPreferences;
   passwordHash: string;
@@ -60,7 +61,7 @@ export interface AppUser {
 export const MASTER_INTRO_COMPANY_PHRASE = "von der BarmeniaGothaer in Sprockhövel";
 export const MASTER_DATA_SOURCE_STATEMENT = "Herr Duic hat eine Liste mit erfolgreichen Unternehmen zusammengestellt, teilweise durch eigene Recherche und teilweise über die Creditreform.";
 
-const USER_SELECT_COLUMNS = "id, username, real_name, company_name, address, email, real_phone, gesellschaft, intro_company_phrase, data_source_statement, selected_voice_id, allowed_playbook_topics, crm_saved_views, crm_ui_preferences, password_hash, role, created_at";
+const USER_SELECT_COLUMNS = "id, username, real_name, company_name, address, email, real_phone, gesellschaft, intro_company_phrase, data_source_statement, selected_voice_id, allowed_playbook_topics, can_call_private_customers, crm_saved_views, crm_ui_preferences, password_hash, role, created_at";
 
 function mapUserRow(row: Record<string, unknown>): AppUser {
   return {
@@ -76,6 +77,7 @@ function mapUserRow(row: Record<string, unknown>): AppUser {
     dataSourceStatement: String(row.data_source_statement || ""),
     selectedVoiceId: String(row.selected_voice_id || ""),
     allowedPlaybookTopics: parseJsonTextArray(row.allowed_playbook_topics),
+    canCallPrivateCustomers: row.can_call_private_customers === true,
     crmSavedViews: parseCrmSavedViews(row.crm_saved_views),
     crmUiPreferences: parseCrmUiPreferences(row.crm_ui_preferences),
     passwordHash: String(row.password_hash),
@@ -541,6 +543,7 @@ async function initializeSchema() {
   );
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS selected_voice_id TEXT NOT NULL DEFAULT '';`);
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS allowed_playbook_topics JSONB NOT NULL DEFAULT '[]'::jsonb;`);
+  await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS can_call_private_customers BOOLEAN NOT NULL DEFAULT FALSE;`);
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS crm_saved_views JSONB NOT NULL DEFAULT '[]'::jsonb;`);
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS crm_ui_preferences JSONB NOT NULL DEFAULT '{}'::jsonb;`);
   await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS crm_api_url TEXT NOT NULL DEFAULT '';`);
@@ -1576,6 +1579,7 @@ export async function createUser(input: {
   dataSourceStatement?: string;
   selectedVoiceId?: string;
   allowedPlaybookTopics?: string[];
+  canCallPrivateCustomers?: boolean;
 }): Promise<AppUser> {
   await ensureSchema();
   const db = getPool();
@@ -1584,8 +1588,8 @@ export async function createUser(input: {
 
   await db.query(
     `
-    INSERT INTO users (id, username, real_name, company_name, address, email, real_phone, gesellschaft, intro_company_phrase, data_source_statement, selected_voice_id, allowed_playbook_topics, password_hash, role, created_at)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW())
+    INSERT INTO users (id, username, real_name, company_name, address, email, real_phone, gesellschaft, intro_company_phrase, data_source_statement, selected_voice_id, allowed_playbook_topics, can_call_private_customers, password_hash, role, created_at)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NOW())
     `,
     [
       id,
@@ -1600,6 +1604,7 @@ export async function createUser(input: {
       input.dataSourceStatement?.trim() || "",
       input.selectedVoiceId || "",
       JSON.stringify((input.allowedPlaybookTopics || []).map((t) => t.trim()).filter(Boolean)),
+      input.canCallPrivateCustomers === true,
       hashPassword(input.password),
       role,
     ],
@@ -1632,6 +1637,7 @@ export async function updateUser(
     dataSourceStatement?: string;
     selectedVoiceId?: string;
     allowedPlaybookTopics?: string[];
+    canCallPrivateCustomers?: boolean;
     crmSavedViews?: CrmSavedView[];
     crmUiPreferences?: CrmUiPreferences;
     password?: string;
@@ -1675,6 +1681,12 @@ export async function updateUser(
     await db.query(`UPDATE users SET allowed_playbook_topics = $2::jsonb WHERE id = $1`, [
       userId,
       JSON.stringify(input.allowedPlaybookTopics.map((t) => t.trim()).filter(Boolean)),
+    ]);
+  }
+  if (input.canCallPrivateCustomers !== undefined) {
+    await db.query(`UPDATE users SET can_call_private_customers = $2 WHERE id = $1`, [
+      userId,
+      input.canCallPrivateCustomers,
     ]);
   }
   if (input.crmSavedViews !== undefined) {

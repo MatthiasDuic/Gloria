@@ -31,6 +31,7 @@ export async function GET(request: Request) {
         companyName: latestUser.companyName,
         selectedVoiceId: latestUser.selectedVoiceId,
         allowedPlaybookTopics: latestUser.allowedPlaybookTopics,
+        canCallPrivateCustomers: latestUser.canCallPrivateCustomers,
         calendarFeedToken,
       },
     });
@@ -45,6 +46,7 @@ export async function GET(request: Request) {
         companyName: sessionUser.companyName,
         selectedVoiceId: "",
         allowedPlaybookTopics: [],
+        canCallPrivateCustomers: false,
         calendarFeedToken: createCalendarFeedToken(sessionUser.id),
       },
       degraded: true,

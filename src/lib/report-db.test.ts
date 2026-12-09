@@ -36,12 +36,15 @@ test("cold database initialization preserves custom topics and topic grants for 
       const rows = personal.filter((entry) => entry.userId === values[0]);
       return { rows, rowCount: rows.length };
     }
-    if (sql.includes("FROM users")) return { rows: [{ id: values[0], username: values[0], role: values[0] === accounts[0] ? "master" : "user", allowed_playbook_topics: grants }], rowCount: 1 };
+    if (sql.includes("FROM users")) return { rows: [{
+      id: values[0], username: values[0], role: values[0] === accounts[0] ? "master" : "user",
+      allowed_playbook_topics: grants, can_call_private_customers: values[0] === accounts[1],
+    }], rowCount: 1 };
     return { rows: [], rowCount: 0 };
   });
   try {
     const { getTelephonyTopicPolicies } = await import("./storage");
-    const { findUserById, readScriptsFromPostgres } = await import("./report-db");
+    const { findUserById, readScriptsFromPostgres, updateUser } = await import("./report-db");
     for (const userId of accounts) {
       const loaded = await getTelephonyTopicPolicies(userId);
       assert.equal(loaded.topicPoliciesStorageMode, "postgres");
@@ -50,7 +53,11 @@ test("cold database initialization preserves custom topics and topic grants for 
       }
       assert.deepEqual((await findUserById(userId))?.allowedPlaybookTopics, topics);
     }
+    assert.equal((await findUserById("regular-owner"))?.canCallPrivateCustomers, true);
+    await updateUser("regular-owner", { canCallPrivateCustomers: false });
     assert.ok(statements.some((sql) => sql.includes("CREATE TABLE IF NOT EXISTS user_playbooks")));
+    assert.ok(statements.some((sql) => sql.includes("ADD COLUMN IF NOT EXISTS can_call_private_customers")));
+    assert.ok(statements.some((sql) => sql.includes("UPDATE users SET can_call_private_customers")));
     assert.ok((await readScriptsFromPostgres())?.some((policy) => policy.topic === "Bestehendes eigenes Thema"));
   } finally {
     mock.restoreAll();

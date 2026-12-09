@@ -45,6 +45,7 @@ export async function GET(request: Request) {
         dataSourceStatement: user.dataSourceStatement,
         selectedVoiceId: user.selectedVoiceId,
         allowedPlaybookTopics: user.allowedPlaybookTopics,
+        canCallPrivateCustomers: user.canCallPrivateCustomers,
         createdAt: user.createdAt,
         phoneNumbers: phonesByUser.get(user.id) || [],
       })),
@@ -78,6 +79,7 @@ export async function POST(request: Request) {
       dataSourceStatement?: string;
       selectedVoiceId?: string;
       allowedPlaybookTopics?: string[];
+      canCallPrivateCustomers?: boolean;
       password?: string;
       role?: "master" | "user";
     };
@@ -105,6 +107,7 @@ export async function POST(request: Request) {
       allowedPlaybookTopics: Array.isArray(payload.allowedPlaybookTopics)
         ? payload.allowedPlaybookTopics.map((topic) => String(topic).trim()).filter(Boolean)
         : [],
+      canCallPrivateCustomers: payload.canCallPrivateCustomers === true,
       password,
       role: payload.role === "master" ? "master" : "user",
     });

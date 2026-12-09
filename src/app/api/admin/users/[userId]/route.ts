@@ -34,6 +34,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ userI
       dataSourceStatement?: string;
       selectedVoiceId?: string;
       allowedPlaybookTopics?: string[];
+      canCallPrivateCustomers?: boolean;
       password?: string;
       role?: "master" | "user";
     };
@@ -50,6 +51,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ userI
       dataSourceStatement: typeof payload.dataSourceStatement === "string" ? payload.dataSourceStatement.slice(0, 500) : undefined,
       selectedVoiceId: payload.selectedVoiceId,
       allowedPlaybookTopics: payload.allowedPlaybookTopics,
+      canCallPrivateCustomers: typeof payload.canCallPrivateCustomers === "boolean"
+        ? payload.canCallPrivateCustomers
+        : undefined,
       password: payload.password,
       role: payload.role,
     });
