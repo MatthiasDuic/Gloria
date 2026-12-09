@@ -1475,6 +1475,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       applicationStatus: "active",
       createdAt: new Date().toISOString(),
     };
+    let nextProducts: LeadProductDetail[];
     if (editingProductIndex !== null) {
       nextProducts = productDrafts.map((item, idx) => idx === editingProductIndex ? product : item);
     } else {
