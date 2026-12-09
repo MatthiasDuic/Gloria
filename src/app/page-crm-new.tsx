@@ -639,6 +639,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       dashboard: "CRM-Übersicht",
       campaigns: "Kampagnen",
       companies: "Firmenkunden",
+      private: "Firmenkunden",
       calendar: "Kalender",
       profile: "Profil & CRM-Verbindung",
     };
@@ -646,6 +647,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       dashboard: "Tagesüberblick und nächste Aufgaben.",
       campaigns: "Kampagnenlisten, Interessenten und Follow-ups verwalten.",
       companies: "Firmenkunden, Ansprechpartner und Kundenakten verwalten.",
+      private: "Firmenkunden, Ansprechpartner und Kundenakten verwalten.",
       calendar: "Termine, Wiedervorlagen und Sperrzeiten verwalten.",
       profile: "CRM-Verbindung und Kontoeinstellungen verwalten.",
     };
