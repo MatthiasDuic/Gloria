@@ -20,9 +20,10 @@ export function getCallWorkspaceData(data: DashboardData, source: CallSource): D
 }
 
 export function getCrmWorkspaceLeads(leads: Lead[], workspace: CrmWorkspace): Lead[] {
-  leads = leads.filter((lead) => lead.callSource !== "manual" && lead.customerKind !== "privat");
-  if (workspace === "companies") return leads.filter((lead) => isLeadCustomer(lead) && lead.customerKind === "firma");
-  if (workspace === "private") return [];
+  leads = leads.filter((lead) => lead.callSource !== "manual");
+  if (workspace === "companies") return leads.filter((lead) => isLeadCustomer(lead));
+  if (workspace === "private") return leads.filter((lead) => isLeadCustomer(lead) && lead.customerKind === "privat");
+  leads = leads.filter((lead) => lead.customerKind !== "privat");
   if (workspace === "campaigns") return leads.filter((lead) => !isLeadCustomer(lead) && !isCrmFirmListLead(lead));
   leads = leads.filter((lead) => !isCrmFirmListLead(lead));
   return leads;

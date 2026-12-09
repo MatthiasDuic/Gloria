@@ -42,6 +42,7 @@ import type {
   DashboardData,
   LeadActivity,
   Lead,
+  LeadProductDetail,
   MetricSummary,
   ReportOutcome,
   ScriptConfig,
@@ -523,13 +524,13 @@ function ensureUniqueLeadIds(leads: Lead[]): Lead[] {
 const CSV_HEADER_ALIASES: Record<string, string[]> = {
   customerKind: ["customerkind", "kundentyp", "kundeart", "typ"],
   customerOwner: ["customerowner", "zuweisung", "owner", "vertriebseinheit"],
-  company: ["company", "firma", "unternehmen", "firmenname"],
+  company: ["company", "firma", "unternehmen", "firmenname", "kundenname", "firmakundenname"],
   contactName: ["contactname", "ansprechpartner", "kontakt", "kontaktperson", "name"],
   birthDate: ["birthdate", "geburtsdatum", "geburtstag"],
   website: ["website", "webseite", "url"],
   industry: ["industry", "branche"],
   phone: ["phone", "telefon", "telefonnummer", "rufnummer", "nummer"],
-  directDial: ["directdial", "durchwahl", "direktdurchwahl", "mobil", "handy"],
+  directDial: ["directdial", "durchwahl", "direktdurchwahl", "direktwahlmobil", "mobil", "mobilnummer", "handy"],
   additionalPhones: ["additionalphones", "weiteretelefonnummern", "weitererufnummern", "zusatznummern", "telefon2", "telefonnummern"],
   email: ["email", "mail", "e-mail"],
   location: ["location", "ort", "stadt"],
@@ -544,16 +545,23 @@ const CSV_HEADER_ALIASES: Record<string, string[]> = {
   employeeCount: ["employeecount", "mitarbeiterzahl", "mitarbeiter"],
   vatId: ["vatid", "ustid", "ustidnr", "umsatzsteuerid"],
   products: ["products", "produkt", "produkte", "product"],
+  productCategory: ["productcategory", "produktkategorie"],
+  productLabel: ["productlabel", "produkttarif", "produktname", "tarif"],
+  productStatus: ["productstatus", "antragsstatus", "produktstatus"],
+  expectedUnits: ["expectedunits", "erwarteteeinheiten"],
+  expectedCommissionEUR: ["expectedcommissioneur", "erwarteteprovision", "erwarteteprovisioneur"],
+  productNote: ["productnote", "produktnotiz"],
   topic: ["topic", "thema", "bereich"],
   note: ["note", "notiz", "bemerkung", "hinweis"],
   nextCallAt: ["nextcallat", "naechsteranruf", "nachsteranruf", "naechsterrueckruf", "ruckrufzeitpunkt", "callback", "rueckruf"],
 };
 
 function normalizeCustomerKind(value: string): Lead["customerKind"] {
-  const normalized = value.trim().toLowerCase();
-  if (!normalized) return undefined;
-  if (/privat|private|p$/.test(normalized)) return "privat";
-  if (/firma|unternehmen|business|b2b|geschaeft/.test(normalized)) return "firma";
+  const normalized = value.trim().toLowerCase().replace(/ä/g, "ae");
+  if (["privat", "privatkunde", "private", "person", "p"].includes(normalized)) return "privat";
+  if (["firma", "firmenkunde", "unternehmen", "business", "b2b", "geschaeft", "geschaeftskunde"].includes(normalized)) {
+    return "firma";
+  }
   return undefined;
 }
 
@@ -570,6 +578,29 @@ function splitProducts(value: string): string[] {
     .split(/[;,|\n]/)
     .map((entry) => entry.trim())
     .filter(Boolean);
+}
+
+function splitSemicolonValues(value: string): string[] {
+  const entries = value.split(/[;\n]/).map((entry) => entry.trim());
+  while (entries.length && !entries[entries.length - 1]) entries.pop();
+  return entries.length ? entries : [];
+}
+
+function parseImportedDecimal(value: string): number {
+  const normalized = value.trim().replace(/\s/g, "");
+  const decimalValue = normalized.includes(",")
+    ? normalized.replace(/\./g, "").replace(",", ".")
+    : normalized;
+  return Number(decimalValue);
+}
+
+function parseCustomerProductStatus(value: string): LeadProductDetail["applicationStatus"] {
+  const normalized = value.trim().toLowerCase().replace(/ä/g, "ae");
+  if (!normalized || ["interested", "interessiert"].includes(normalized)) return "interested";
+  if (["application_submitted", "antrag gestellt", "antraggestellt"].includes(normalized)) return "application_submitted";
+  if (["active", "aktiv", "abgeschlossen", "aktiv / abgeschlossen"].includes(normalized)) return "active";
+  if (["rejected", "abgelehnt"].includes(normalized)) return "rejected";
+  return undefined;
 }
 
 function splitContactNames(value: string): string[] {
@@ -1365,6 +1396,9 @@ export async function importLeadsFromCsv(
     .filter(Boolean);
 
   if (lines.length < 2) {
+    if (options?.lifecycle === "customer") {
+      throw new Error("Die Datei enthält keine Kundendatensätze.");
+    }
     return { imported: 0, total: existing.length };
   }
 
@@ -1385,12 +1419,72 @@ export async function importLeadsFromCsv(
     const birthDate = lookup("birthDate");
     const location = lookup("location");
     const topic = options?.overrideTopic || lookup("topic");
-    const ownerFromRow = normalizeCustomerOwner(lookup("customerOwner"));
+    const rawOwnerFromRow = lookup("customerOwner");
+    const ownerFromRow = normalizeCustomerOwner(rawOwnerFromRow);
     const ownerFromList = normalizeCustomerOwner(listName);
     const customerOwner = ownerFromRow || ownerFromList;
     const customerKind = normalizeCustomerKind(lookup("customerKind"));
+    const customerName = company || (customerKind === "privat" ? contactName : "");
+    if (options?.lifecycle === "customer") {
+      if (!customerKind) {
+        throw new Error(`Zeile ${index + 2}: Kundentyp muss „Firma“ oder „Privat“ sein.`);
+      }
+      if (!customerName) {
+        throw new Error(`Zeile ${index + 2}: Bitte einen Firmen- oder Kundennamen eintragen.`);
+      }
+      if (rawOwnerFromRow && !ownerFromRow) {
+        throw new Error(`Zeile ${index + 2}: Vertriebseinheit ist ungültig.`);
+      }
+    }
     const products = splitProducts(lookup("products"));
     const additionalPhones = splitProducts(lookup("additionalPhones"));
+    const productCategories = splitSemicolonValues(lookup("productCategory"));
+    const productLabels = splitSemicolonValues(lookup("productLabel"));
+    const productStatuses = splitSemicolonValues(lookup("productStatus"));
+    const expectedUnits = splitSemicolonValues(lookup("expectedUnits"));
+    const expectedCommissions = splitSemicolonValues(lookup("expectedCommissionEUR"));
+    const productNotes = splitSemicolonValues(lookup("productNote"));
+    const productCount = Math.max(
+      productCategories.length,
+      productLabels.length,
+      productStatuses.length,
+      expectedUnits.length,
+      expectedCommissions.length,
+      productNotes.length,
+    );
+    const productDetails = Array.from({ length: productCount }, (_, productIndex) => {
+      const category = productCategories[productIndex] || "";
+      if (!category) {
+        throw new Error(`Zeile ${index + 2}: Produktkategorie ${productIndex + 1} fehlt.`);
+      }
+
+      const unitsValue = expectedUnits[productIndex] || "";
+      const commissionValue = expectedCommissions[productIndex] || "";
+      const units = unitsValue ? parseImportedDecimal(unitsValue) : undefined;
+      const commission = commissionValue ? parseImportedDecimal(commissionValue) : undefined;
+      if (unitsValue && (units === undefined || !Number.isInteger(units) || units < 0)) {
+        throw new Error(`Zeile ${index + 2}: Erwartete Einheiten müssen eine nicht-negative ganze Zahl sein.`);
+      }
+      if (commissionValue && (commission === undefined || !Number.isFinite(commission) || commission < 0)) {
+        throw new Error(`Zeile ${index + 2}: Erwartete Provision muss eine nicht-negative Zahl sein.`);
+      }
+
+      const status = parseCustomerProductStatus(productStatuses[productIndex] || "");
+      if (productStatuses[productIndex] && !status) {
+        throw new Error(`Zeile ${index + 2}: Produktstatus ist ungültig.`);
+      }
+
+      return {
+        id: createLeadId(index + productIndex),
+        category,
+        label: productLabels[productIndex] || "",
+        applicationStatus: status,
+        expectedUnits: units,
+        expectedCommissionEUR: commission,
+        notes: productNotes[productIndex] || undefined,
+        createdAt: new Date().toISOString(),
+      };
+    });
 
     return {
       id: createLeadId(index),
@@ -1400,8 +1494,9 @@ export async function importLeadsFromCsv(
       lifecycle: options?.lifecycle || "prospect",
       customerKind,
       customerOwner,
-      company: company || `Firma ${index + 1}`,
-      contactName: contactName || "Empfang",
+      company: customerName || `Firma ${index + 1}`,
+      contactName: contactName || (options?.lifecycle === "customer" && customerKind === "privat" ? customerName : "")
+        || (options?.lifecycle === "customer" ? "" : "Empfang"),
       contactNames: splitContactNames(contactName),
       birthDate: birthDate || undefined,
       website: lookup("website") || undefined,
@@ -1421,7 +1516,8 @@ export async function importLeadsFromCsv(
       foundedYear: Number.parseInt(lookup("foundedYear"), 10) || undefined,
       employeeCount: Number.parseInt(lookup("employeeCount"), 10) || undefined,
       vatId: lookup("vatId") || undefined,
-      products: products.length ? products : undefined,
+      products: products.length ? products : productLabels.length ? productLabels : undefined,
+      productDetails: productDetails.length ? productDetails : undefined,
       topic: options?.lifecycle === "customer" && customerKind === "firma"
         ? ""
         : normalizeTopic(topic || (options?.lifecycle === "customer" ? "" : "Energie")),

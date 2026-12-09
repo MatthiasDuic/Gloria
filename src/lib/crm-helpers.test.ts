@@ -274,19 +274,19 @@ test("product normalization preserves application, unit forecast and commission 
   assert.equal(normalized?.expectedCommissionEUR, 345.67);
 });
 
-test("CRM workspaces separate imported firm lists from campaign prospects and hide private contacts", () => {
-    const leads: Lead[] = [
-      sampleLead,
-      { ...sampleLead, id: "company-1", lifecycle: "customer" },
-      { ...sampleLead, id: "private-1", lifecycle: "customer", customerKind: "privat" },
-      { ...sampleLead, id: "private-prospect", customerKind: "privat" },
-      { ...sampleLead, id: "firm-list-1", callSource: "crm", listId: "crm-search-19-user-1" },
-    ];
-    assert.deepEqual(getCrmWorkspaceLeads(leads, "campaigns").map((lead) => lead.id), ["prospect-1"]);
-    assert.deepEqual(getCrmWorkspaceLeads(leads, "companies").map((lead) => lead.id), ["company-1"]);
-    assert.deepEqual(getCrmWorkspaceLeads(leads, "private"), []);
-    assert.deepEqual(getCrmWorkspaceLeads(leads, "dashboard").map((lead) => lead.id), ["prospect-1", "company-1"]);
-  });
+test("CRM customer workspace includes private customers without mixing them into campaign prospects", () => {
+  const leads: Lead[] = [
+    sampleLead,
+    { ...sampleLead, id: "company-1", lifecycle: "customer" },
+    { ...sampleLead, id: "private-1", lifecycle: "customer", customerKind: "privat" },
+    { ...sampleLead, id: "private-prospect", customerKind: "privat" },
+    { ...sampleLead, id: "firm-list-1", callSource: "crm", listId: "crm-search-19-user-1" },
+  ];
+  assert.deepEqual(getCrmWorkspaceLeads(leads, "campaigns").map((lead) => lead.id), ["prospect-1"]);
+  assert.deepEqual(getCrmWorkspaceLeads(leads, "companies").map((lead) => lead.id), ["company-1", "private-1"]);
+  assert.deepEqual(getCrmWorkspaceLeads(leads, "private").map((lead) => lead.id), ["private-1"]);
+  assert.deepEqual(getCrmWorkspaceLeads(leads, "dashboard").map((lead) => lead.id), ["prospect-1", "company-1"]);
+});
 
 test("legacy callbacks follow matched lead state and legacy appointments deduplicate with identified reports", () => {
   const legacy: CallReport = { ...sampleReport, id: "legacy", leadId: undefined, calledPhone: sampleLead.phone };

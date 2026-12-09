@@ -146,9 +146,11 @@ type AdminUser = {
 };
 
 type ManualCustomerDraft = {
+  customerKind: NonNullable<Lead["customerKind"]>;
   company: string;
   contactName: string;
   phone: string;
+  directDial: string;
   email: string;
   website: string;
   industry: string;
@@ -407,10 +409,14 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const [contactSort, setContactSort] = useState<{ column: ContactSortColumn; direction: "asc" | "desc" } | null>(null);
   const [showAddCustomerForm, setShowAddCustomerForm] = useState(false);
+  const [showCustomerImportForm, setShowCustomerImportForm] = useState(false);
+  const [customerImportFile, setCustomerImportFile] = useState<File | null>(null);
   const [addCustomerDraft, setAddCustomerDraft] = useState<ManualCustomerDraft>({
+    customerKind: "firma",
     company: "",
     contactName: "",
     phone: "",
+    directDial: "",
     email: "",
     website: "",
     industry: "",
@@ -541,13 +547,13 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     if (filterStatus) {
       leads = leads.filter((l) => l.status === filterStatus);
     }
-    if (filterTopic && !isFirmListContacts) {
+    if (filterTopic && !isFirmListContacts && activeView !== "companies") {
       leads = leads.filter((l) => l.topic === filterTopic);
     }
     if (filterOwner) {
       leads = leads.filter((l) => (l.customerOwner || "") === filterOwner);
     }
-    if (filterCustomerKind) {
+    if (filterCustomerKind && (activeView === "companies" || activeView === "private")) {
       leads = leads.filter((l) => (l.customerKind || "") === filterCustomerKind);
     }
     if (filterContact === "mitEmail") {
@@ -638,16 +644,16 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     const titles: Record<CrmWorkspace, string> = {
       dashboard: "CRM-Übersicht",
       campaigns: "Kampagnen",
-      companies: "Firmenkunden",
-      private: "Firmenkunden",
+      companies: "Kunden",
+      private: "Kunden",
       calendar: "Kalender",
       profile: "Profil & CRM-Verbindung",
     };
     const notes: Record<CrmWorkspace, string> = {
       dashboard: "Tagesüberblick und nächste Aufgaben.",
       campaigns: "Kampagnenlisten, Interessenten und Follow-ups verwalten.",
-      companies: "Firmenkunden, Ansprechpartner und Kundenakten verwalten.",
-      private: "Firmenkunden, Ansprechpartner und Kundenakten verwalten.",
+      companies: "Firmen- und Privatkunden, Ansprechpartner und Kundenakten verwalten.",
+      private: "Firmen- und Privatkunden, Ansprechpartner und Kundenakten verwalten.",
       calendar: "Termine, Wiedervorlagen und Sperrzeiten verwalten.",
       profile: "CRM-Verbindung und Kontoeinstellungen verwalten.",
     };
@@ -902,18 +908,19 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   async function handleAddCustomerManually() {
     const draft = addCustomerDraft;
     if (!draft.company.trim()) {
-      setNotice("Der Firmenname ist ein Pflichtfeld.");
+      setNotice("Der Firmen- oder Kundenname ist ein Pflichtfeld.");
       return;
     }
 
     const listName = `${draft.owner} | Manuell hinzugefügt`;
-    const header = "customerOwner,customerKind,company,contactName,phone,email,website,industry,address,addressStreet,addressPostalCode,addressCity,addressCountry,birthDate,registryNumber,registryCourt,foundedYear,employeeCount,vatId,note";
+    const header = "customerOwner,customerKind,company,contactName,phone,directDial,email,website,industry,address,addressStreet,addressPostalCode,addressCity,addressCountry,birthDate,registryNumber,registryCourt,foundedYear,employeeCount,vatId,note";
     const row = [
       escapeCsvCell(draft.owner),
-      escapeCsvCell("firma"),
+      escapeCsvCell(draft.customerKind),
       escapeCsvCell(draft.company),
-      escapeCsvCell(draft.contactName),
+      escapeCsvCell(draft.customerKind === "privat" ? draft.company : draft.contactName),
       escapeCsvCell(draft.phone),
+      escapeCsvCell(draft.directDial),
       escapeCsvCell(draft.email),
       escapeCsvCell(draft.website),
       escapeCsvCell(draft.industry),
@@ -946,9 +953,11 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       await reloadLiveData();
       setShowAddCustomerForm(false);
       setAddCustomerDraft({
+        customerKind: "firma",
         company: "",
         contactName: "",
         phone: "",
+        directDial: "",
         email: "",
         website: "",
         industry: "",
@@ -969,6 +978,40 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       setNotice(`✓ Kunde angelegt (${payload.imported ?? 1} Datensatz)`);
     } catch (error) {
       setNotice(`✗ Fehler: ${error instanceof Error ? error.message : "Unbekannt"}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCustomerImport() {
+    if (!customerImportFile) {
+      setNotice("Bitte zuerst eine Excel- oder CSV-Datei auswählen.");
+      return;
+    }
+
+    const formData = new FormData();
+    formData.set("file", customerImportFile);
+    formData.set("listName", "CRM-Kundenimport");
+    formData.set("lifecycle", "customer");
+    setBusy(true);
+
+    try {
+      const response = await fetch("/api/campaigns/import", {
+        method: "POST",
+        credentials: "include",
+        body: formData,
+      });
+      const payload = await response.json().catch(() => ({})) as { error?: string; imported?: number };
+      if (!response.ok) {
+        throw new Error(payload.error || "Kunden konnten nicht importiert werden.");
+      }
+
+      await reloadLiveData();
+      setCustomerImportFile(null);
+      setShowCustomerImportForm(false);
+      setNotice(`✓ ${payload.imported ?? 0} Kunde(n) aus der Datei importiert.`);
+    } catch (error) {
+      setNotice(`✗ ${error instanceof Error ? error.message : "Kundenimport fehlgeschlagen."}`);
     } finally {
       setBusy(false);
     }
@@ -1122,6 +1165,10 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
 
   const saveLeadStammdaten = useCallback(() => {
     if (!leadDetailsDraft) return;
+    if (selectedLead && isLeadCustomer(selectedLead) && !leadDetailsDraft.company.trim()) {
+      setNotice("✗ Kundenname ist ein Pflichtfeld.");
+      return;
+    }
     const foundedYear = leadDetailsDraft.foundedYear.trim() ? Number(leadDetailsDraft.foundedYear) : undefined;
     const employeeCount = leadDetailsDraft.employeeCount.trim() ? Number(leadDetailsDraft.employeeCount) : undefined;
     if (foundedYear !== undefined && (!Number.isSafeInteger(foundedYear) || foundedYear < 1)) {
@@ -1134,11 +1181,16 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     }
     void updateSelectedLead({
       ...leadDetailsDraft,
+      ...(selectedLead && isLeadCustomer(selectedLead) ? {
+        contactNames: leadDetailsDraft.customerKind === "privat"
+          ? [leadDetailsDraft.company.trim()].filter(Boolean)
+          : leadDetailsDraft.contactName.split(/\s*\/\s*/).map((name) => name.trim()).filter(Boolean),
+      } : {}),
       foundedYear,
       employeeCount,
       location: leadDetailsDraft.addressCity || "",
     }, "Stammdaten gespeichert");
-  }, [leadDetailsDraft, updateSelectedLead]);
+  }, [leadDetailsDraft, selectedLead, updateSelectedLead]);
 
   const syncSelectedCompanyToCrm = useCallback(async () => {
     if (!selectedLead || !leadDetailsDraft || selectedLead.callSource !== "crm" || !Number.isSafeInteger(selectedLead.crmCompanyId)) {
@@ -1983,7 +2035,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     const shortcuts: Array<{ title: string; text: string; count: number; workspace: CrmWorkspace; tab?: CrmCampaignTab; icon: string }> = [
       { title: "Firmenlisten", text: "CRM-Firmenlisten für Kampagnen vorbereiten", count: firmLists.length, workspace: "campaigns", icon: "↗" },
       { title: "Termin-Interessenten", text: "Termine prüfen und Kunden übernehmen", count: appointmentProspects.length, workspace: "campaigns", tab: "prospects", icon: "✓" },
-      { title: "Firmenkunden", text: "Unternehmen, Ansprechpartner und Produkte", count: companyCustomers.length, workspace: "companies", icon: "▦" },
+      { title: "Kunden", text: "Firmen- und Privatkunden verwalten", count: companyCustomers.length, workspace: "companies", icon: "▦" },
       { title: "Kalender", text: "Termine und Wiedervorlagen auf einen Blick", count: todaysEntries.length, workspace: "calendar", icon: "▤" },
       { title: "Follow-ups", text: "Offene Rückrufe und Gloria-Aufgaben", count: callbacks.length, workspace: "campaigns", tab: "followups", icon: "↻" },
     ];
@@ -2002,7 +2054,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           <article className="kpi-card">
             <div className="kpi-label">Kundenbestand</div>
             <div className="kpi-value">{customerCount}</div>
-            <div className="kpi-sub">Firmenkunden</div>
+            <div className="kpi-sub">Kunden</div>
           </article>
           <article className="kpi-card">
             <div className="kpi-label">Zur Übernahme</div>
@@ -2122,7 +2174,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         <div className="view-header">
           {isCustomerWorkspace ? (
             <div className="workspace-heading">
-              <div><div className="eyebrow">Kundenbestand</div><h2>Firmenkunden</h2><p>Unternehmen, Ansprechpartner und betriebliche Produkte verwalten.</p></div>
+              <div><div className="eyebrow">Kundenbestand</div><h2>Kunden</h2><p>Firmen- und Privatkunden, Ansprechpartner und Produkte verwalten.</p></div>
               <div className="customer-totals"><strong>{filteredLeads.length} Kunden</strong><span>{forecast.length} Produkte</span><span>{forecast.reduce((sum, product) => sum + (product.expectedCommissionEUR || 0), 0).toLocaleString("de-DE", { style: "currency", currency: "EUR" })} erwartete Provision</span></div>
             </div>
           ) : null}
@@ -2132,32 +2184,85 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
               : isFirmListContacts ? "Übertragene Firmendaten dieser Firmenliste."
                 : "Interessenten dieser Kampagnenliste."}</div>
             <div className="bulk-actions-row">
-              {isCustomerWorkspace ? <button className="btn-small" onClick={() => setShowAddCustomerForm((value) => !value)}>{showAddCustomerForm ? "Formular schließen" : "+ Firmenkunde"}</button> : null}
+              {isCustomerWorkspace ? (
+                <>
+                  <button className="btn-small" onClick={() => {
+                    setShowAddCustomerForm((value) => !value);
+                    setShowCustomerImportForm(false);
+                  }}>{showAddCustomerForm ? "Formular schließen" : "+ Kunde"}</button>
+                  <button className="btn-small ghost" onClick={() => {
+                    setShowCustomerImportForm((value) => !value);
+                    setShowAddCustomerForm(false);
+                  }}>{showCustomerImportForm ? "Import schließen" : "Excel-Import"}</button>
+                </>
+              ) : null}
               <button className="btn-small ghost" disabled={selectedVisibleLeadIds.length === 0} onClick={handleExportSelectedCustomers}>
                 Export ({selectedVisibleLeadIds.length})
               </button>
             </div>
           </div>
+          {showCustomerImportForm && isCustomerWorkspace ? (
+            <section className="customer-import-panel top-gap" aria-label="Kunden aus Excel importieren">
+              <div className="customer-import-intro">
+                <h3>Kunden gesammelt übernehmen</h3>
+                <p className="subtle">Nutze die Vorlage, trage pro Zeile einen Kunden ein und wähle als Kundentyp „Firma“ oder „Privatkunde“.</p>
+                <a className="btn-small ghost" href="/api/crm/customer-template">Excel-Vorlage herunterladen</a>
+              </div>
+              <div className="customer-import-controls">
+                <label className="customer-import-file">
+                  Excel- oder CSV-Datei
+                  <input
+                    className="input"
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={(event) => setCustomerImportFile(event.target.files?.[0] || null)}
+                  />
+                </label>
+                <button className="btn-small" disabled={!customerImportFile || busy} onClick={() => void handleCustomerImport()}>
+                  {busy ? "Import läuft ..." : "Kunden importieren"}
+                </button>
+              </div>
+            </section>
+          ) : null}
           {showAddCustomerForm ? (
             <div className="add-customer-panel top-gap">
               <div className="add-customer-grid">
-                <label>Firma *<input className="input" aria-label="Firmenname" value={addCustomerDraft.company} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, company: event.target.value }))} /></label>
-                <label>Geschäftsführer / Ansprechpartner<input className="input" placeholder="Mehrere Namen mit / trennen" value={addCustomerDraft.contactName} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, contactName: event.target.value }))} /></label>
+                <label>Kundentyp *
+                  <select className="input" value={addCustomerDraft.customerKind} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, customerKind: event.target.value as ManualCustomerDraft["customerKind"] }))}>
+                    <option value="firma">Firma</option>
+                    <option value="privat">Privatkunde</option>
+                  </select>
+                </label>
+                <label>{addCustomerDraft.customerKind === "firma" ? "Firmenname *" : "Vor- und Nachname *"}
+                  <input className="input" aria-label={addCustomerDraft.customerKind === "firma" ? "Firmenname" : "Vor- und Nachname"} value={addCustomerDraft.company} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, company: event.target.value }))} />
+                </label>
+                {addCustomerDraft.customerKind === "firma" ? (
+                  <label>Geschäftsführer / Ansprechpartner<input className="input" placeholder="Mehrere Namen mit / trennen" value={addCustomerDraft.contactName} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, contactName: event.target.value }))} /></label>
+                ) : null}
                 <label>Telefon<input className="input" type="tel" value={addCustomerDraft.phone} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, phone: event.target.value }))} /></label>
+                <label>Direktwahl / Mobil<input className="input" type="tel" value={addCustomerDraft.directDial} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, directDial: event.target.value }))} /></label>
                 <label>E-Mail<input className="input" type="email" value={addCustomerDraft.email} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, email: event.target.value }))} /></label>
-                <label>Website<input className="input" type="url" value={addCustomerDraft.website} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, website: event.target.value }))} /></label>
-                <label>Branche<input className="input" value={addCustomerDraft.industry} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, industry: event.target.value }))} /></label>
+                {addCustomerDraft.customerKind === "firma" ? (
+                  <>
+                    <label>Website<input className="input" type="url" value={addCustomerDraft.website} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, website: event.target.value }))} /></label>
+                    <label>Branche<input className="input" value={addCustomerDraft.industry} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, industry: event.target.value }))} /></label>
+                  </>
+                ) : null}
                 <label>Gesamtadresse<input className="input" value={addCustomerDraft.address} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, address: event.target.value }))} /></label>
                 <label>Straße und Hausnummer<input className="input" value={addCustomerDraft.addressStreet} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, addressStreet: event.target.value }))} /></label>
                 <label>PLZ<input className="input" value={addCustomerDraft.addressPostalCode} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, addressPostalCode: event.target.value }))} /></label>
                 <label>Ort<input className="input" value={addCustomerDraft.addressCity} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, addressCity: event.target.value }))} /></label>
                 <label>Land<input className="input" value={addCustomerDraft.addressCountry} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, addressCountry: event.target.value }))} /></label>
-                <label>Geburtsdatum Ansprechpartner<input className="input" type="date" value={addCustomerDraft.birthDate} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, birthDate: event.target.value }))} /></label>
-                <label>Handelsregisternummer<input className="input" value={addCustomerDraft.registryNumber} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, registryNumber: event.target.value }))} /></label>
-                <label>Registergericht<input className="input" value={addCustomerDraft.registryCourt} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, registryCourt: event.target.value }))} /></label>
-                <label>Gründungsjahr<input className="input" type="number" min="1" step="1" value={addCustomerDraft.foundedYear} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, foundedYear: event.target.value }))} /></label>
-                <label>Mitarbeiterzahl<input className="input" type="number" min="0" step="1" value={addCustomerDraft.employeeCount} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, employeeCount: event.target.value }))} /></label>
-                <label>Umsatzsteuer-ID<input className="input" value={addCustomerDraft.vatId} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, vatId: event.target.value }))} /></label>
+                <label>{addCustomerDraft.customerKind === "firma" ? "Geburtsdatum Ansprechpartner" : "Geburtsdatum"}<input className="input" type="date" value={addCustomerDraft.birthDate} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, birthDate: event.target.value }))} /></label>
+                {addCustomerDraft.customerKind === "firma" ? (
+                  <>
+                    <label>Handelsregisternummer<input className="input" value={addCustomerDraft.registryNumber} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, registryNumber: event.target.value }))} /></label>
+                    <label>Registergericht<input className="input" value={addCustomerDraft.registryCourt} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, registryCourt: event.target.value }))} /></label>
+                    <label>Gründungsjahr<input className="input" type="number" min="1" step="1" value={addCustomerDraft.foundedYear} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, foundedYear: event.target.value }))} /></label>
+                    <label>Mitarbeiterzahl<input className="input" type="number" min="0" step="1" value={addCustomerDraft.employeeCount} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, employeeCount: event.target.value }))} /></label>
+                    <label>Umsatzsteuer-ID<input className="input" value={addCustomerDraft.vatId} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, vatId: event.target.value }))} /></label>
+                  </>
+                ) : null}
                 <label>Vertriebseinheit<select className="input" value={addCustomerDraft.owner} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, owner: event.target.value as ManualCustomerDraft["owner"] }))}>
                   <option value="Agentur-Duic">Agentur-Duic</option>
                   <option value="BarmeniaGothaer">BarmeniaGothaer</option>
@@ -2179,7 +2284,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           <div className="search-filters">
             <input
               type="text"
-              placeholder="Firma, Ansprechpartner, Telefon oder E-Mail suchen …"
+              placeholder={isCustomerWorkspace ? "Kunde, Ansprechpartner, Telefon oder E-Mail suchen …" : "Firma, Ansprechpartner, Telefon oder E-Mail suchen …"}
               aria-label="Kunden und Interessenten durchsuchen"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -2197,7 +2302,16 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
               <option value="absage">Absage</option>
               <option value="wiedervorlage">Wiedervorlage</option>
             </select> : null}
-            {!isFirmListContacts ? <select
+            {isCustomerWorkspace ? <select
+              value={filterCustomerKind}
+              onChange={(e) => setFilterCustomerKind(e.target.value as typeof filterCustomerKind)}
+              className="filter-select"
+            >
+              <option value="">Alle Kundentypen</option>
+              <option value="firma">Firma</option>
+              <option value="privat">Privatkunde</option>
+            </select> : null}
+            {!isFirmListContacts && !isCustomerWorkspace ? <select
               value={filterTopic}
               onChange={(e) => setFilterTopic(e.target.value)}
               className="filter-select"
@@ -2242,7 +2356,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           ) : null}
         </div>
 
-        <section className="contact-selection-toolbar" aria-label="Firmen und Kontakte gemeinsam auswählen und löschen">
+        <section className="contact-selection-toolbar" aria-label={isCustomerWorkspace ? "Kunden gemeinsam auswählen und löschen" : "Firmen und Kontakte gemeinsam auswählen und löschen"}>
           <div>
             <strong aria-live="polite">{selectedVisibleLeadIds.length} von {filteredLeads.length} Einträgen ausgewählt</strong>
             <p className="subtle">Einträge links in der Tabelle markieren oder alle gefilterten Einträge auswählen.</p>
@@ -2272,7 +2386,8 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                       aria-label="Alle gefilterten Kontakte auswählen"
                     />
                   </th>
-                  {sortHeader("company", "Firma")}
+                  {sortHeader("company", isCustomerWorkspace ? "Kunde" : "Firma")}
+                  {isCustomerWorkspace ? <th scope="col">Kundentyp</th> : null}
                   {sortHeader("contacts", "Ansprechpartner")}
                   {sortHeader("phone", "Telefon")}
                   {sortHeader("email", "E-Mail")}
@@ -2285,7 +2400,9 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
               <tbody>
                 {sortedLeads.map((lead) => {
                   const status = leadAmpelById.get(lead.id);
-                  const contacts = lead.listId?.startsWith("crm-run-")
+                  const contacts = isCustomerWorkspace && lead.customerKind === "privat"
+                    ? []
+                    : lead.listId?.startsWith("crm-run-")
                     ? (lead.contactName ? [{ name: lead.contactName, birthDate: lead.birthDate }] : [])
                     : getCompanyContactPersons(lead);
                   return (
@@ -2300,6 +2417,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                         />
                       </td>
                       <td><strong>{lead.company}</strong></td>
+                      {isCustomerWorkspace ? <td><span className={`customer-kind-badge ${lead.customerKind || "unknown"}`}>{lead.customerKind === "firma" ? "Firma" : lead.customerKind === "privat" ? "Privatkunde" : "Nicht festgelegt"}</span></td> : null}
                       <td>{contacts.length ? <ul className="company-contact-list">{contacts.map((person) => (
                         <li key={person.name}><strong>{person.name}</strong>{person.birthDate ? <small>Geburtsdatum: {person.birthDate}</small> : null}</li>
                       ))}</ul> : "–"}</td>
@@ -2349,7 +2467,6 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   }
 
   function renderLeadDetail() {
-    if (selectedLead && isLeadCustomer(selectedLead) && selectedLead.customerKind === "privat") return null;
     const companyData = selectedLead?.crmCompanyData || {};
     const companyFields = Object.entries(companyData)
       .filter(([key, value]) => !crmRelationKeys.has(key) && value !== null && value !== undefined && value !== "");
@@ -2366,7 +2483,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         {selectedLead && (
           <div ref={contactPanelRef} className="contact-detail-panel" role="dialog" aria-modal="true" tabIndex={-1} aria-label={`Kontaktakte ${selectedLead.contactName || selectedLead.company}`}>
             <div className="detail-header">
-              <div><div className="eyebrow">{isLeadCustomer(selectedLead) ? "Firmenkundenakte" : "Interessentenakte"}</div><h3>{selectedLead.company}</h3></div>
+              <div><div className="eyebrow">{isLeadCustomer(selectedLead) ? "Kundenakte" : "Interessentenakte"}</div><h3>{selectedLead.company}</h3></div>
               <button aria-label="Kontaktakte schließen" onClick={() => setSelectedLead(null)}>✕</button>
             </div>
             <div className="subnav" aria-label="Kontaktakte">
@@ -2379,7 +2496,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
             <div className="detail-body">
               <div className="detail-section" hidden={detailTab !== "overview"}>
                 <section className="crm-related-data">
-                  <h4>Geschäftsführer / Ansprechpartner</h4>
+                  <h4>{selectedLead.customerKind === "privat" ? "Kundenkontakt" : "Geschäftsführer / Ansprechpartner"}</h4>
                   {getCompanyContactPersons(selectedLead).length ? (
                     <div className="contacts-list">
                       <table className="contacts-table">
@@ -2400,8 +2517,19 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                 {leadDetailsDraft ? (
                   <>
                     <div className="add-customer-grid">
-                      <label>Firma<input className="input" placeholder="Firmenname" value={leadDetailsDraft.company} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, company: event.target.value } : current)} /></label>
-                      <label>Namen bearbeiten (mit / trennen)<input className="input" placeholder="Mehrere Namen mit / trennen" value={leadDetailsDraft.contactName} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, contactName: event.target.value } : current)} /></label>
+                      {isLeadCustomer(selectedLead) ? <label>Kundentyp<select className="input" value={leadDetailsDraft.customerKind || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? {
+                        ...current,
+                        customerKind: event.target.value as Lead["customerKind"],
+                        contactName: event.target.value === "privat" ? current.company : event.target.value === "firma" ? "" : current.contactName,
+                      } : current)}>
+                        <option value="">Bitte auswählen</option><option value="firma">Firma</option><option value="privat">Privatkunde</option>
+                      </select></label> : null}
+                      <label>{leadDetailsDraft.customerKind === "privat" ? "Vor- und Nachname" : "Firmenname"}<input className="input" placeholder={leadDetailsDraft.customerKind === "privat" ? "Vor- und Nachname" : "Firmenname"} value={leadDetailsDraft.company} onChange={(event) => setLeadDetailsDraft((current) => current ? {
+                        ...current,
+                        company: event.target.value,
+                        contactName: current.customerKind === "privat" ? event.target.value : current.contactName,
+                      } : current)} /></label>
+                      {leadDetailsDraft.customerKind !== "privat" ? <label>Namen bearbeiten (mit / trennen)<input className="input" placeholder="Mehrere Namen mit / trennen" value={leadDetailsDraft.contactName} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, contactName: event.target.value } : current)} /></label> : null}
                       <label>Telefon<input className="input" type="tel" value={leadDetailsDraft.phone} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, phone: event.target.value } : current)} /></label>
                       <label>Direktwahl / Mobil<input className="input" type="tel" value={leadDetailsDraft.directDial || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, directDial: event.target.value } : current)} /></label>
                       <label>E-Mail<input className="input" type="email" value={leadDetailsDraft.email || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, email: event.target.value } : current)} /></label>
@@ -3054,7 +3182,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     <div className={`gloria-crm app-container ${embedded ? "embedded" : ""}`}>
       <nav className={`app-nav ${embedded ? "embedded" : ""}`} aria-label="CRM-Arbeitsbereiche">
         {([
-          ["dashboard", "Dashboard"], ["campaigns", "Kampagnen"], ["companies", "Firmenkunden"],
+          ["dashboard", "Dashboard"], ["campaigns", "Kampagnen"], ["companies", "Kunden"],
           ["calendar", "Kalender"], ["profile", "Profil / CRM-Verbindung"],
         ] as const).map(([workspace, label]) => (
           <button key={workspace} className={`nav-btn ${activeView === workspace ? "active" : ""}`} aria-current={activeView === workspace ? "page" : undefined} onClick={() => navigateWorkspace(workspace)}>{label}</button>
@@ -3570,6 +3698,24 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           background: #f8fbff;
         }
 
+        .gloria-crm .customer-import-panel {
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-end;
+          gap: 1.25rem;
+          flex-wrap: wrap;
+          border: 1px solid #dbe4ef;
+          border-radius: 10px;
+          padding: 1rem;
+          background: #f8fbff;
+        }
+
+        .gloria-crm .customer-import-intro { display: grid; gap: 0.4rem; }
+        .gloria-crm .customer-import-intro h3, .gloria-crm .customer-import-intro p { margin: 0; }
+        .gloria-crm .customer-import-controls { display: flex; align-items: flex-end; gap: 0.75rem; flex-wrap: wrap; }
+        .gloria-crm .customer-import-file { display: flex; flex-direction: column; gap: 0.4rem; font-size: 0.82rem; color: #566e87; }
+        .gloria-crm .customer-import-file input { max-width: 100%; }
+
         .gloria-crm .add-customer-grid {
           display: grid;
           grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -3662,6 +3808,21 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           background: #f3f4f6;
           color: #4b5563;
         }
+
+        .gloria-crm .customer-kind-badge {
+          display: inline-flex;
+          align-items: center;
+          border-radius: 999px;
+          padding: 0.3rem 0.6rem;
+          background: #eef2f6;
+          color: #475569;
+          font-size: 0.78rem;
+          font-weight: 600;
+          white-space: nowrap;
+        }
+
+        .gloria-crm .customer-kind-badge.firma { background: #e6f0fb; color: #1e4c7a; }
+        .gloria-crm .customer-kind-badge.privat { background: #eaf5ee; color: #28603e; }
 
         .gloria-crm .btn-small {
           padding: 0.5rem 1rem;

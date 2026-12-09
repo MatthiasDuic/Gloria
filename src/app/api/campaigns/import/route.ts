@@ -55,6 +55,7 @@ export async function POST(request: Request) {
         const requestedListName = String(form.get("listName") || "").trim();
         const requestedListId = String(form.get("listId") || "").trim();
         const requestedTopic = String(form.get("topic") || "").trim();
+        const lifecycle = form.get("lifecycle") === "customer" ? "customer" : "prospect";
 
         if (!isUploadFileLike(file)) {
           return NextResponse.json(
@@ -91,6 +92,7 @@ export async function POST(request: Request) {
           listName: inferredListName || undefined,
           userId: sessionUser.id,
           overrideTopic: requestedTopic || undefined,
+          lifecycle,
         });
         return NextResponse.json(result);
       } catch (formError) {

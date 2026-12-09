@@ -371,6 +371,33 @@ test("manual customers have no campaign while normal imports remain callable pro
   assert.equal(converted?.topic, "");
 });
 
+test("customer imports accept private customers and product details, and reject invalid rows atomically", async () => {
+  await seed([]);
+  const csv = [
+    "Kundentyp,Kundenname,Produktkategorie,Produkt/Tarif,Antragsstatus,Erwartete Einheiten,Erwartete Provision (EUR),Produktnotiz",
+    "Privatkunde,Max Mustermann,Versicherung,Privathaftpflicht,Interessiert,2,\"123,45\",Angebot gewünscht",
+  ].join("\n");
+  await storage.importLeadsFromCsv(csv, { userId: "test-user", lifecycle: "customer" });
+
+  const leads = (await storage.getDashboardData({ userId: "test-user", role: "user" })).leads;
+  assert.equal(leads.length, 1);
+  assert.equal(leads[0].lifecycle, "customer");
+  assert.equal(leads[0].customerKind, "privat");
+  assert.equal(leads[0].company, "Max Mustermann");
+  assert.equal(leads[0].contactName, "Max Mustermann");
+  assert.equal(leads[0].productDetails?.[0].category, "Versicherung");
+  assert.equal(leads[0].productDetails?.[0].expectedCommissionEUR, 123.45);
+
+  await assert.rejects(
+    storage.importLeadsFromCsv("Kundentyp,Kundenname\nUngültig,Fehlerhafter Datensatz", {
+      userId: "test-user",
+      lifecycle: "customer",
+    }),
+    /Zeile 2: Kundentyp muss/,
+  );
+  assert.equal((await storage.getDashboardData({ userId: "test-user", role: "user" })).leads.length, 1);
+});
+
 test("fresh campaign calls skip confirmed customers even when their call status is new", async () => {
   await seed([{ ...sampleLead, id: "customer", lifecycle: "customer" }, sampleLead]);
   const next = await storage.pullNextLeadForCampaignList("campaign", "test-user");
