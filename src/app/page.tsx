@@ -46,6 +46,11 @@ type TopicGroup = {
   topics: string[];
 };
 
+type DashboardOverviewData = {
+  leads: Array<Pick<DashboardData["leads"][number], "userId" | "attempts" | "status">>;
+  reports: Array<Pick<DashboardData["reports"][number], "userId" | "outcome" | "summary" | "topic" | "conversationDate" | "appointmentAt">>;
+};
+
 const TOPIC_CATEGORY_DEFINITIONS: TopicCategoryDefinition[] = [
   {
     label: "Outbound Telefonie - Neukundenakquise",
@@ -170,7 +175,7 @@ function formatReportResult(report: { outcome?: string; resultDetail?: string })
   return report.resultDetail?.trim() || formatOutcomeLabel(report.outcome);
 }
 
-function reportOutcomeBucket(report: DashboardData["reports"][number]): "no_contact" | "aborted" | "callback" | "appointment" | "rejection" {
+function reportOutcomeBucket(report: Pick<DashboardData["reports"][number], "outcome" | "summary">): "no_contact" | "aborted" | "callback" | "appointment" | "rejection" {
   const outcome = (report.outcome || "").trim();
   if (/termin/i.test(outcome)) return "appointment";
   if (/wiedervorlage/i.test(outcome)) return "callback";
@@ -325,7 +330,7 @@ function readDocumentationField(summary: string, field: string): string | undefi
   return match?.[1]?.trim();
 }
 
-function reportHasRealConversation(report: DashboardData["reports"][number]): boolean {
+function reportHasRealConversation(report: Pick<DashboardData["reports"][number], "outcome" | "summary">): boolean {
   const summary = report.summary || "";
   const documentation = readDocumentationField(summary, "Gespraech stattgefunden");
 
@@ -785,14 +790,29 @@ function CollapsiblePanel({
   title,
   children,
   defaultOpen = true,
+  collapsible = false,
+  id,
 }: {
   title: string;
   children: ReactNode;
   defaultOpen?: boolean;
+  collapsible?: boolean;
+  id?: string;
 }) {
-  void defaultOpen;
+  if (collapsible) {
+    return (
+      <details id={id} className="panel static-panel settings-disclosure" open={defaultOpen}>
+        <summary className="panel-summary">
+          <h2>{title}</h2>
+          <span className="settings-disclosure-icon" aria-hidden="true" />
+        </summary>
+        <div className="panel-content">{children}</div>
+      </details>
+    );
+  }
+
   return (
-    <section className="panel static-panel">
+    <section id={id} className="panel static-panel">
       <header className="panel-summary">
         <h2>{title}</h2>
       </header>
@@ -1011,6 +1031,8 @@ export default function HomePage() {
   const [anrufEinzelfirmaFrom, setAnrufEinzelfirmaFrom] = useState("");
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
+  const [dashboardOverviewData, setDashboardOverviewData] = useState<DashboardOverviewData | null>(null);
+  const [selectedDashboardUserIds, setSelectedDashboardUserIds] = useState<string[] | null>(null);
   const [managedPhoneNumbers, setManagedPhoneNumbers] = useState<ManagedPhoneNumber[]>([]);
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -1021,6 +1043,8 @@ export default function HomePage() {
   const [newRealPhone, setNewRealPhone] = useState("");
   const [newGesellschaft, setNewGesellschaft] = useState("");
   const [newRole, setNewRole] = useState<"master" | "user">("user");
+  const [newAllPlaybookTopics, setNewAllPlaybookTopics] = useState(true);
+  const [newAllowedPlaybookTopics, setNewAllowedPlaybookTopics] = useState<string[]>([]);
   const [newPhoneUserId, setNewPhoneUserId] = useState("");
   const [newPhoneNumber, setNewPhoneNumber] = useState("");
   const [newPhoneLabel, setNewPhoneLabel] = useState("");
@@ -1041,6 +1065,7 @@ export default function HomePage() {
     assignedLabel: string;
     selectedVoiceId: string;
     allowedPlaybookTopics: string[];
+    allPlaybookTopics: boolean;
   } | null>(null);
   const [notice, setNotice] = useState("Dashboard wird geladen ...");
   const [loading, setLoading] = useState(true);
@@ -1183,8 +1208,20 @@ export default function HomePage() {
     });
   }, [manualCallData.reports]);
 
+  const selectedDashboardUsers = useMemo(
+    () => selectedDashboardUserIds ?? adminUsers.map((user) => user.id),
+    [adminUsers, selectedDashboardUserIds],
+  );
+  const overviewReports = currentUser?.role === "master"
+    ? dashboardOverviewData?.reports || []
+    : data.reports;
+  const overviewLeads = currentUser?.role === "master"
+    ? dashboardOverviewData?.leads || []
+    : data.leads;
+  const overviewDialAttempts = overviewLeads.reduce((sum, lead) => sum + lead.attempts, 0);
+
   const reportingInsights = useMemo(() => {
-    const reports = data.reports;
+    const reports = overviewReports;
     const total = reports.length;
     const realConversations = reports.filter((report) => reportHasRealConversation(report)).length;
     const appointments = reports.filter((r) => reportOutcomeBucket(r) === "appointment").length;
@@ -1192,23 +1229,18 @@ export default function HomePage() {
     const callbacks = reports.filter((r) => reportOutcomeBucket(r) === "callback").length;
     const aborted = reports.filter((r) => reportOutcomeBucket(r) === "aborted").length;
     const noContact = reports.filter((r) => reportOutcomeBucket(r) === "no_contact").length;
-    const noContactWithConversation = reports.filter(
-      (r) => reportOutcomeBucket(r) === "no_contact" && reportHasRealConversation(r),
-    ).length;
-    const noConversation = total - realConversations;
     const contacts = total - noContact - aborted;
-    const contactRate = total > 0 ? Math.round((contacts / total) * 100) : 0;
     const appointmentRate = contacts > 0 ? Math.round((appointments / contacts) * 100) : 0;
-    const rejectionRate = contacts > 0 ? Math.round((rejections / contacts) * 100) : 0;
 
-    const byTopic = new Map<string, { total: number; termin: number; absage: number; wiedervorlage: number; keinKontakt: number }>();
+    const byTopic = new Map<string, { total: number; termin: number; absage: number; wiedervorlage: number; keinKontakt: number; abgebrochen: number }>();
     for (const r of reports) {
-      const entry = byTopic.get(r.topic) || { total: 0, termin: 0, absage: 0, wiedervorlage: 0, keinKontakt: 0 };
+      const entry = byTopic.get(r.topic) || { total: 0, termin: 0, absage: 0, wiedervorlage: 0, keinKontakt: 0, abgebrochen: 0 };
       entry.total++;
       if (r.outcome === "Termin") entry.termin++;
       else if (r.outcome === "Absage") entry.absage++;
       else if (r.outcome === "Wiedervorlage") entry.wiedervorlage++;
-      else if (r.outcome === "Nicht erreicht / kein Kontakt") entry.keinKontakt++;
+      else if (reportOutcomeBucket(r) === "aborted") entry.abgebrochen++;
+      else if (reportOutcomeBucket(r) === "no_contact") entry.keinKontakt++;
       byTopic.set(r.topic, entry);
     }
     const topicStats = Array.from(byTopic.entries())
@@ -1273,23 +1305,28 @@ export default function HomePage() {
     return {
       total,
       realConversations,
-      noConversation,
-      noContactWithConversation,
-      contacts,
+      appointmentRate,
       appointments,
       rejections,
       callbacks,
       aborted,
       noContact,
-      contactRate,
-      appointmentRate,
-      rejectionRate,
       topicStats,
       topRejections,
       days,
       peakDayGespraeche,
     };
-  }, [data.reports]);
+  }, [overviewReports]);
+
+  const overviewMetricCards = [
+    { label: "Wählversuche", value: overviewDialAttempts },
+    { label: "Geführte Gespräche", value: reportingInsights.realConversations },
+    { label: "Nicht erreicht / kein Kontakt", value: reportingInsights.noContact },
+    { label: "Gespräch abgebrochen", value: reportingInsights.aborted },
+    { label: "Termine", value: reportingInsights.appointments },
+    { label: "Wiedervorlagen", value: reportingInsights.callbacks },
+    { label: "Absagen", value: reportingInsights.rejections },
+  ];
 
   const runningListSet = useMemo(() => new Set(runningListIds), [runningListIds]);
   const selectedLeadReports = useMemo(() => {
@@ -1449,6 +1486,42 @@ export default function HomePage() {
     void loadCampaignLists();
     void loadSessionAndAdminData();
   }, [loadCampaignLists, loadSessionAndAdminData]);
+
+  useEffect(() => {
+    if (currentUser?.role !== "master" || activeView !== "overview") return;
+    let cancelled = false;
+    let requestInFlight = false;
+
+    async function refreshOverview() {
+      if (requestInFlight || document.visibilityState !== "visible") return;
+      requestInFlight = true;
+      try {
+        const query = new URLSearchParams();
+        if (selectedDashboardUserIds === null) {
+          query.set("all", "1");
+        } else {
+          selectedDashboardUserIds.forEach((userId) => query.append("userId", userId));
+        }
+        const response = await fetch(`/api/analytics/overview?${query.toString()}`, { cache: "no-store" });
+        const payload = await response.json().catch(() => ({})) as DashboardOverviewData & { error?: string };
+        if (!response.ok) throw new Error(payload.error || `Übersicht konnte nicht geladen werden (HTTP ${response.status}).`);
+        if (!cancelled) setDashboardOverviewData(payload);
+      } catch (error) {
+        if (!cancelled) setNotice(error instanceof Error ? error.message : "Teamübersicht konnte nicht geladen werden.");
+      } finally {
+        requestInFlight = false;
+      }
+    }
+
+    void refreshOverview();
+    const interval = window.setInterval(() => void refreshOverview(), 5_000);
+    document.addEventListener("visibilitychange", refreshOverview);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshOverview);
+    };
+  }, [activeView, currentUser?.role, selectedDashboardUserIds]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2245,9 +2318,19 @@ export default function HomePage() {
     }
   }
 
+  function openSettingsSection(id: string) {
+    const section = document.getElementById(id);
+    if (section instanceof HTMLDetailsElement) section.open = true;
+    section?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   async function createUserByAdmin() {
     if (!newUsername || !newPassword || !newRealName || !newCompanyName) {
       setNotice("Bitte alle Pflichtfelder für den Benutzer angeben.");
+      return;
+    }
+    if (newRole === "user" && !newAllPlaybookTopics && newAllowedPlaybookTopics.length === 0) {
+      setNotice("Wählen Sie mindestens ein Kampagnenthema aus oder geben Sie alle Themen frei.");
       return;
     }
 
@@ -2266,6 +2349,7 @@ export default function HomePage() {
           realPhone: newRealPhone,
           gesellschaft: newGesellschaft,
           role: newRole,
+          allowedPlaybookTopics: newRole === "master" || newAllPlaybookTopics ? [] : newAllowedPlaybookTopics,
         }),
       });
 
@@ -2283,6 +2367,8 @@ export default function HomePage() {
       setNewRealPhone("");
       setNewGesellschaft("");
       setNewRole("user");
+      setNewAllPlaybookTopics(true);
+      setNewAllowedPlaybookTopics([]);
       setNotice("Benutzer erfolgreich erstellt.");
       await loadSessionAndAdminData();
     } catch (error) {
@@ -2451,6 +2537,7 @@ export default function HomePage() {
       assignedLabel: phone?.label || "",
       selectedVoiceId: user.selectedVoiceId || "",
       allowedPlaybookTopics: user.allowedPlaybookTopics || [],
+      allPlaybookTopics: user.role === "master" || !user.allowedPlaybookTopics?.length,
     });
   }
 
@@ -2463,6 +2550,10 @@ export default function HomePage() {
     if (!editDraft) return;
     if (editDraft.password && editDraft.password.length < 6) {
       setNotice("Passwort muss mindestens 6 Zeichen haben.");
+      return;
+    }
+    if (editDraft.role === "user" && !editDraft.allPlaybookTopics && editDraft.allowedPlaybookTopics.length === 0) {
+      setNotice("Wählen Sie mindestens ein Kampagnenthema aus oder geben Sie alle Themen frei.");
       return;
     }
 
@@ -2480,9 +2571,9 @@ export default function HomePage() {
         dataSourceStatement: editDraft.dataSourceStatement,
         role: editDraft.role,
         selectedVoiceId: editDraft.selectedVoiceId,
-        allowedPlaybookTopics: Array.from(new Set(editDraft.allowedPlaybookTopics
-          .map((t) => t.trim())
-          .filter(Boolean))),
+        allowedPlaybookTopics: editDraft.role === "master" || editDraft.allPlaybookTopics
+          ? []
+          : Array.from(new Set(editDraft.allowedPlaybookTopics.map((topic) => topic.trim()).filter(Boolean))),
       };
       if (editDraft.password) userPayload.password = editDraft.password;
 
@@ -2637,33 +2728,81 @@ export default function HomePage() {
 
       {activeView === "overview" ? (
       <>
+      {currentUser?.role === "master" ? (
+        <details className="dashboard-user-filter">
+          <summary>
+            <div>
+              <span className="settings-kicker">Teamübersicht</span>
+              <strong>Auswertung für {selectedDashboardUsers.length} von {adminUsers.length} Nutzern</strong>
+            </div>
+            <span className="dashboard-filter-chevron" aria-hidden="true" />
+          </summary>
+          <div className="dashboard-filter-content">
+            <div className="dashboard-filter-heading">
+              <p className="subtle">Die Auswahl filtert Kennzahlen und Reporting. Einzelne Nutzer werden nicht separat aufgelistet.</p>
+              <div className="row">
+                <button type="button" className="btn ghost" onClick={() => setSelectedDashboardUserIds(null)}>Alle auswählen</button>
+                <button type="button" className="btn ghost" onClick={() => setSelectedDashboardUserIds([])}>Auswahl leeren</button>
+              </div>
+            </div>
+            {adminUsers.length > 0 ? (
+              <div className="dashboard-user-options">
+                {adminUsers.map((user) => {
+                  const checked = selectedDashboardUsers.includes(user.id);
+                  return (
+                    <label className="dashboard-user-option" key={user.id}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(event) => {
+                          const next = new Set(selectedDashboardUsers);
+                          if (event.target.checked) next.add(user.id);
+                          else next.delete(user.id);
+                          setSelectedDashboardUserIds(next.size === adminUsers.length ? null : Array.from(next));
+                        }}
+                      />
+                      <span>
+                        <strong>{user.realName || user.username}</strong>
+                        <small>{user.username} · {user.role === "master" ? "Master" : "Nutzer"}</small>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="subtle">Nutzerliste wird geladen …</p>
+            )}
+          </div>
+        </details>
+      ) : null}
+
       <section className="kpi-grid">
         <article className="kpi-card primary">
           <div className="kpi-label">Termine heute</div>
           <div className="kpi-value">{
-            (data.reports || []).filter((r) => {
+            overviewReports.filter((r) => {
               if (r.outcome !== "Termin" || !r.appointmentAt) return false;
               const d = new Date(r.appointmentAt);
               const today = new Date();
               return d.toDateString() === today.toDateString();
             }).length
           }</div>
-          <div className="kpi-sub">{data.metrics.appointments} Termine gesamt</div>
+          <div className="kpi-sub">{reportingInsights.appointments} Termine gesamt</div>
         </article>
         <article className="kpi-card">
           <div className="kpi-label">Gespräche heute</div>
           <div className="kpi-value">{
-            (data.reports || []).filter((r) => {
+            overviewReports.filter((r) => {
               const d = new Date(r.conversationDate);
               const today = new Date();
               return d.toDateString() === today.toDateString() && reportHasRealConversation(r);
             }).length
           }</div>
-          <div className="kpi-sub">{reportingInsights.realConversations} echte Gespräche gesamt</div>
+          <div className="kpi-sub">{reportingInsights.realConversations} geführte Gespräche gesamt</div>
         </article>
         <article className="kpi-card">
           <div className="kpi-label">Offene Wiedervorlagen</div>
-          <div className="kpi-value">{data.metrics.callbacksOpen}</div>
+          <div className="kpi-value">{overviewLeads.filter((lead) => lead.status === "wiedervorlage").length}</div>
           <div className="kpi-sub">Werden automatisch zurückgerufen</div>
         </article>
         <article className="kpi-card">
@@ -2675,37 +2814,23 @@ export default function HomePage() {
 
       <CollapsiblePanel title="Kennzahlen" defaultOpen>
         <section className="stats-grid">
-          <article className="stat-card"><span>Wählversuche</span><strong>{data.metrics.dialAttempts}</strong></article>
-          <article className="stat-card"><span>Termine</span><strong>{reportingInsights.appointments}</strong></article>
-          <article className="stat-card"><span>Wiedervorlagen</span><strong>{reportingInsights.callbacks}</strong></article>
-          <article className="stat-card"><span>Absagen</span><strong>{reportingInsights.rejections}</strong></article>
-          <article className="stat-card"><span>Nicht erreicht / kein Kontakt</span><strong>{reportingInsights.noContact}</strong></article>
-          <article className="stat-card"><span>Gespräch abgebrochen</span><strong>{reportingInsights.aborted}</strong></article>
-          <article className="stat-card"><span>Echte Gespräche</span><strong>{reportingInsights.realConversations}</strong></article>
-          <article className="stat-card"><span>Ohne Gespräch</span><strong>{reportingInsights.noConversation}</strong></article>
+          {overviewMetricCards.map((metric) => (
+            <article className="stat-card" key={metric.label}><span>{metric.label}</span><strong>{metric.value}</strong></article>
+          ))}
         </section>
       </CollapsiblePanel>
 
       <CollapsiblePanel title="Reporting & Conversion" defaultOpen={false}>
+        <div className="stack" style={{ gap: "24px" }}>
+          <section className="stats-grid">
+            {overviewMetricCards.map((metric) => (
+              <article className="stat-card" key={metric.label}><span>{metric.label}</span><strong>{metric.value}</strong></article>
+            ))}
+          </section>
         {reportingInsights.total === 0 ? (
-          <p className="subtle">Noch keine Reports verfügbar. Sobald Gespräche geführt werden, erscheinen hier Funnel, Themen-Performance und Ablehnungsgründe.</p>
+          <p className="subtle">Noch keine Reports verfügbar. Sobald Gespräche geführt werden, erscheinen hier Themen-Performance und Ablehnungsgründe.</p>
         ) : (
           <div className="stack" style={{ gap: "24px" }}>
-            <div>
-              <p className="subtle" style={{ marginBottom: 8 }}><strong>Conversion-Funnel (Report-Basis + Gesprächsqualität)</strong></p>
-              <section className="stats-grid">
-                <article className="stat-card"><span>Reports gesamt</span><strong>{reportingInsights.total}</strong></article>
-                <article className="stat-card"><span>Echte Gespräche</span><strong>{reportingInsights.realConversations}</strong></article>
-                <article className="stat-card"><span>Kontakte erreicht</span><strong>{reportingInsights.contacts}<small className="subtle"> ({reportingInsights.contactRate}%)</small></strong></article>
-                <article className="stat-card"><span>Termine</span><strong>{reportingInsights.appointments}<small className="subtle"> ({reportingInsights.appointmentRate}% v. Kontakte)</small></strong></article>
-                <article className="stat-card"><span>Wiedervorlagen</span><strong>{reportingInsights.callbacks}</strong></article>
-                <article className="stat-card"><span>Absagen</span><strong>{reportingInsights.rejections}<small className="subtle"> ({reportingInsights.rejectionRate}% v. Kontakte)</small></strong></article>
-                <article className="stat-card"><span>Nicht erreicht / kein Kontakt</span><strong>{reportingInsights.noContact}</strong></article>
-                <article className="stat-card"><span>Gespräch abgebrochen</span><strong>{reportingInsights.aborted}</strong></article>
-                <article className="stat-card"><span>Kein Kontakt trotz Gespräch</span><strong>{reportingInsights.noContactWithConversation}</strong></article>
-              </section>
-            </div>
-
             <div>
               <p className="subtle" style={{ marginBottom: 8 }}><strong>Performance nach Thema</strong></p>
               <div style={{ overflowX: "auto" }}>
@@ -2731,7 +2856,7 @@ export default function HomePage() {
                         <td style={{ textAlign: "right" }}>{row.absage}</td>
                         <td style={{ textAlign: "right" }}>{row.wiedervorlage}</td>
                         <td style={{ textAlign: "right" }}>{row.keinKontakt}</td>
-                        <td style={{ textAlign: "right" }}>{Math.max(0, Math.min(100, row.keinKontakt || 0))}</td>
+                        <td style={{ textAlign: "right" }}>{row.abgebrochen}</td>
                         <td style={{ textAlign: "right" }}><strong>{row.terminRate}%</strong></td>
                       </tr>
                     ))}
@@ -2794,6 +2919,7 @@ export default function HomePage() {
             </div>
           </div>
         )}
+        </div>
       </CollapsiblePanel>
       </>
       ) : null}
@@ -3043,7 +3169,27 @@ export default function HomePage() {
 
       {activeView === "settings" ? (
       <section className="stack top-section">
-              <CollapsiblePanel title="Globale Gloria-Steuerung" defaultOpen>
+              <section className="settings-landing">
+                <div className="settings-landing-main">
+                  <span className="settings-kicker">Arbeitsbereich verwalten</span>
+                  <h2>Alles Wichtige an einem Ort</h2>
+                  <p>Glorias Verhalten, Kampagnenthemen, technische Regeln und Nutzerzugänge klar gegliedert und schnell erreichbar.</p>
+                </div>
+                <div className="settings-landing-stats">
+                  <div><small>Kampagnenthemen</small><strong>{playbookTopicOptions.length}</strong></div>
+                  {currentUser?.role === "master" ? <div><small>Nutzerkonten</small><strong>{adminUsers.length}</strong></div> : null}
+                </div>
+                <nav className="settings-shortcuts" aria-label="Einstellungsbereiche">
+                  <button type="button" onClick={() => openSettingsSection("settings-global")}>Gloria</button>
+                  <button type="button" onClick={() => openSettingsSection("settings-campaigns")}>Kampagnen</button>
+                  <button type="button" onClick={() => openSettingsSection("settings-technical")}>System</button>
+                  {currentUser?.role === "master" ? (
+                    <button type="button" onClick={() => openSettingsSection("settings-users")}>Benutzer & Rechte</button>
+                  ) : null}
+                </nav>
+              </section>
+
+              <CollapsiblePanel id="settings-global" title="Globale Gloria-Steuerung" collapsible defaultOpen={false}>
                 <div className="settings-overview-grid">
                   <div className="mini-panel settings-callout">
                     <h3>Accountweite Standards</h3>
@@ -3123,7 +3269,7 @@ export default function HomePage() {
                 </div>
               </CollapsiblePanel>
 
-              <CollapsiblePanel title="Kampagnenthemen & Gesprächsleitfäden" defaultOpen>
+              <CollapsiblePanel id="settings-campaigns" title="Kampagnenthemen & Gesprächsleitfäden" collapsible defaultOpen>
                 <div className="row spread">
                       <h2>Kampagnenthemen & Gesprächsleitfäden</h2>
                   <div className="row">
@@ -3666,7 +3812,7 @@ export default function HomePage() {
                 )}
               </CollapsiblePanel>
 
-              <CollapsiblePanel title="Technische Systemregeln" defaultOpen>
+              <CollapsiblePanel id="settings-technical" title="Technische Systemregeln" collapsible defaultOpen={false}>
                 <div className="settings-overview-grid">
                   <div className="mini-panel settings-callout">
                     <h3>Fest im System verdrahtet</h3>
@@ -3688,7 +3834,7 @@ export default function HomePage() {
                 </div>
               </CollapsiblePanel>
 
-              <CollapsiblePanel title="Benutzer & Rufnummern" defaultOpen>
+              <CollapsiblePanel id="settings-users" title="Benutzer & Rechte" collapsible defaultOpen={false}>
                 {currentUser?.role === "master" ? (
                   <>
                     <p className="subtle">Master-Admin Bereich: Benutzer vollständig verwalten – inklusive zugewiesener Rufnummer.</p>
@@ -3731,11 +3877,59 @@ export default function HomePage() {
                         <div>
                           <label>Rolle</label>
                           <select value={newRole} onChange={(event) => setNewRole(event.target.value as "master" | "user")}>
-                            <option value="user">user</option>
-                            <option value="master">master</option>
+                            <option value="user">Nutzer · eigene Daten</option>
+                            <option value="master">Master · Teamübersicht und Verwaltung</option>
                           </select>
                         </div>
                       </div>
+                      {newRole === "user" ? (
+                        <fieldset className="settings-permission-panel top-gap">
+                          <legend>Kampagnenzugriff</legend>
+                          <p className="subtle">Bestimmen Sie, welche Kampagnenthemen dieser Nutzer verwenden darf.</p>
+                          <label className="settings-checkbox-label top-gap">
+                            <input
+                              className="settings-checkbox"
+                              type="checkbox"
+                              checked={newAllPlaybookTopics}
+                              onChange={(event) => {
+                                setNewAllPlaybookTopics(event.target.checked);
+                                if (event.target.checked) setNewAllowedPlaybookTopics([]);
+                              }}
+                            />
+                            <span><strong>Alle verfügbaren Themen freigeben</strong></span>
+                          </label>
+                          {!newAllPlaybookTopics ? (
+                            <>
+                              <div className="settings-topic-options top-gap">
+                                {playbookTopicOptions.map((topic) => (
+                                  <label className="settings-checkbox-label" key={topic}>
+                                    <input
+                                      className="settings-checkbox"
+                                      type="checkbox"
+                                      checked={newAllowedPlaybookTopics.includes(topic)}
+                                      onChange={(event) => {
+                                        const next = new Set(newAllowedPlaybookTopics);
+                                        if (event.target.checked) next.add(topic);
+                                        else next.delete(topic);
+                                        setNewAllowedPlaybookTopics(Array.from(next));
+                                      }}
+                                    />
+                                    <span>{topic}</span>
+                                  </label>
+                                ))}
+                              </div>
+                              {newAllowedPlaybookTopics.length === 0 ? (
+                                <p className="settings-validation-note">Wählen Sie mindestens ein Thema aus.</p>
+                              ) : null}
+                            </>
+                          ) : null}
+                        </fieldset>
+                      ) : (
+                        <div className="settings-permission-note top-gap">
+                          <strong>Vollzugriff</strong>
+                          <span>Master-Nutzer sehen die Teamübersicht und können alle Kampagnenthemen verwenden.</span>
+                        </div>
+                      )}
                       <div className="row top-gap">
                         <button className="btn" onClick={() => void createUserByAdmin()} disabled={busy}>Benutzer anlegen</button>
                       </div>
@@ -3776,7 +3970,14 @@ export default function HomePage() {
                                   <td>{entry.realPhone || <span className="subtle">—</span>}</td>
                                   <td>{phone ? `${phone.phoneNumber}${phone.label ? ` (${phone.label})` : ""}` : <span className="subtle">—</span>}</td>
                                   <td>{entry.gesellschaft || <span className="subtle">—</span>}</td>
-                                  <td>{entry.role}</td>
+                                  <td>
+                                    <span className={`settings-role-pill ${entry.role === "master" ? "master" : ""}`}>
+                                      {entry.role === "master" ? "Master" : "Nutzer"}
+                                    </span>
+                                    <small className="settings-role-detail">
+                                      {entry.role === "master" ? "Teamzugriff" : entry.allowedPlaybookTopics?.length ? `${entry.allowedPlaybookTopics.length} Themen` : "Alle Themen"}
+                                    </small>
+                                  </td>
                                   <td>
                                     <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                                       <button
@@ -3865,8 +4066,8 @@ export default function HomePage() {
                                         <div>
                                           <label>Rolle</label>
                                           <select value={editDraft.role} onChange={(e) => setEditDraft({ ...editDraft, role: e.target.value as "master" | "user" })} disabled={currentUser?.id === entry.id}>
-                                            <option value="user">user</option>
-                                            <option value="master">master</option>
+                                            <option value="user">Nutzer · eigene Daten</option>
+                                            <option value="master">Master · Teamübersicht und Verwaltung</option>
                                           </select>
                                         </div>
                                         <div>
@@ -3876,39 +4077,55 @@ export default function HomePage() {
                                             {availableVoices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
                                           </select>
                                         </div>
-                                        <div className="full-row">
-                                          <label>Erlaubte Kampagnenthemen (keine Auswahl = alle)</label>
-                                          <div
-                                            className="top-gap"
-                                            style={{
-                                              display: "grid",
-                                              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                                              gap: 8,
-                                            }}
-                                          >
-                                            {playbookTopicOptions.map((topic) => {
-                                              const checked = editDraft.allowedPlaybookTopics.includes(topic);
-                                              return (
-                                                <label key={topic} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                                                  <input
-                                                    type="checkbox"
-                                                    checked={checked}
-                                                    onChange={(e) => {
-                                                      const next = e.target.checked
-                                                        ? [...editDraft.allowedPlaybookTopics, topic]
-                                                        : editDraft.allowedPlaybookTopics.filter((value) => value !== topic);
-                                                      setEditDraft({ ...editDraft, allowedPlaybookTopics: next });
-                                                    }}
-                                                  />
-                                                  <span>{topic}</span>
-                                                </label>
-                                              );
-                                            })}
+                                        {editDraft.role === "user" ? (
+                                          <fieldset className="settings-permission-panel full-row">
+                                            <legend>Kampagnenzugriff</legend>
+                                            <p className="subtle">Nutzer sehen weiterhin nur ihre eigenen Daten. Hier legen Sie ihre freigegebenen Kampagnenthemen fest.</p>
+                                            <label className="settings-checkbox-label top-gap">
+                                              <input
+                                                className="settings-checkbox"
+                                                type="checkbox"
+                                                checked={editDraft.allPlaybookTopics}
+                                                onChange={(event) => setEditDraft({
+                                                  ...editDraft,
+                                                  allPlaybookTopics: event.target.checked,
+                                                  allowedPlaybookTopics: event.target.checked ? [] : editDraft.allowedPlaybookTopics,
+                                                })}
+                                              />
+                                              <span><strong>Alle verfügbaren Themen freigeben</strong></span>
+                                            </label>
+                                            {!editDraft.allPlaybookTopics ? (
+                                              <>
+                                                <div className="settings-topic-options top-gap">
+                                                  {playbookTopicOptions.map((topic) => (
+                                                    <label className="settings-checkbox-label" key={topic}>
+                                                      <input
+                                                        className="settings-checkbox"
+                                                        type="checkbox"
+                                                        checked={editDraft.allowedPlaybookTopics.includes(topic)}
+                                                        onChange={(event) => {
+                                                          const next = new Set(editDraft.allowedPlaybookTopics);
+                                                          if (event.target.checked) next.add(topic);
+                                                          else next.delete(topic);
+                                                          setEditDraft({ ...editDraft, allowedPlaybookTopics: Array.from(next) });
+                                                        }}
+                                                      />
+                                                      <span>{topic}</span>
+                                                    </label>
+                                                  ))}
+                                                </div>
+                                                {editDraft.allowedPlaybookTopics.length === 0 ? (
+                                                  <p className="settings-validation-note">Wählen Sie mindestens ein Thema aus.</p>
+                                                ) : null}
+                                              </>
+                                            ) : null}
+                                          </fieldset>
+                                        ) : (
+                                          <div className="settings-permission-note full-row">
+                                            <strong>Vollzugriff</strong>
+                                            <span>Master-Nutzer sehen die Teamübersicht und können alle Kampagnenthemen verwenden.</span>
                                           </div>
-                                          <p className="subtle" style={{ marginTop: 8 }}>
-                                            Wenn kein Thema markiert ist, darf der Benutzer alle Themen nutzen.
-                                          </p>
-                                        </div>
+                                        )}
                                         <div>
                                           <label>Passwort ändern (leer = unverändert)</label>
                                           <input type="password" value={editDraft.password} onChange={(e) => setEditDraft({ ...editDraft, password: e.target.value })} placeholder="Neues Passwort (mind. 6 Zeichen)" />

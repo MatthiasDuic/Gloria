@@ -1322,11 +1322,14 @@ function deduplicateReports(reports: CallReport[]): CallReport[] {
   });
 }
 
-export async function getDashboardData(options?: { userId?: string; role?: "master" | "user" }): Promise<DashboardData> {
+export async function getDashboardData(options?: {
+  userId?: string;
+  role?: "master" | "user";
+  includeAllUsers?: boolean;
+}): Promise<DashboardData> {
   const userId = options?.userId;
-  // Tenant isolation: sobald ein userId-Kontext vorhanden ist, werden
-  // Reports/Leads/Events strikt auf diesen User gescoped.
-  const scopeReportsToUser = Boolean(userId);
+  // User dashboards stay scoped; only the master overview explicitly opts into aggregation.
+  const scopeReportsToUser = Boolean(userId) && !options?.includeAllUsers;
   const scopedUserId = scopeReportsToUser ? userId : undefined;
   const [leads, reportState, scriptsState, events, calendarEvents] = await Promise.all([
     readLeads(scopedUserId),
