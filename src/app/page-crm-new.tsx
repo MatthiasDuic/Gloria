@@ -4858,6 +4858,8 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         .gloria-crm .modal-close:hover { background: #f7f9fc; border-color: #c5d4e3; }
         .gloria-crm .modal-body { flex: 1; overflow-y: auto; padding: 1.5rem; }
         .gloria-crm .modal-footer { display: flex; gap: 0.75rem; justify-content: flex-end; padding: 1.5rem; border-top: 1px solid #e8eff8; background: #fafbfc; }
+        .gloria-crm .btn.ghost { background: transparent; color: #2867a2; border: 1px solid #c5d4e3; }
+        .gloria-crm .btn.ghost:hover { background: #f7f9fc; border-color: #9db8d3; }
         
         @media (max-width: 1200px) {
           .gloria-crm .calendar-layout { grid-template-columns: minmax(0,1fr); }
