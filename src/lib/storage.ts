@@ -49,7 +49,7 @@ import type {
   Topic,
 } from "./types";
 import { isSharedCampaignTopic, resolveCampaignPolicies, TOPICS } from "./types";
-import { CampaignContactSelectionError, getCompanyContactPersons, getCallSource, isDueGloriaTask, isLeadCustomer, normalizeLeadProductDetails, type CampaignContactSelection } from "./crm-helpers";
+import { buildLeadProductRecord, CampaignContactSelectionError, getCompanyContactPersons, getCallSource, isDueGloriaTask, isLegacyLeadOfferProduct, isLeadCustomer, migrateLegacyLeadOffer, normalizeLeadOffers, normalizeLeadProductDetails, type CampaignContactSelection } from "./crm-helpers";
 import { getMissingCrmFields } from "./crm-enrichment";
 
 const DATA_DIR = path.join(process.cwd(), "data");
@@ -822,6 +822,45 @@ export async function updateLeadDetails(
     if (lead.id !== leadId) return lead;
     const lifecycle = updates.lifecycle ?? lead.lifecycle;
     const customerKind = updates.customerKind ?? lead.customerKind;
+    const previousProductDetails = normalizeLeadProductDetails(lead.productDetails ?? lead.products) || [];
+    const legacyOffers = previousProductDetails.filter(isLegacyLeadOfferProduct).map(migrateLegacyLeadOffer);
+    const requestedProductDetails = normalizeLeadProductDetails(updates.productDetails ?? lead.productDetails ?? lead.products) || [];
+    const productDetails = requestedProductDetails.filter((product) => !isLegacyLeadOfferProduct(product));
+    const previousOffers = lead.offers || [];
+    const normalizedOffers = updates.offers !== undefined
+      ? normalizeLeadOffers(updates.offers) || []
+      : normalizeLeadOffers([...previousOffers, ...legacyOffers]) || [];
+    const requestedOfferIds = new Set(normalizedOffers.map((offer) => offer.id));
+    const retainedPoliciedOffers = previousOffers.filter((offer) =>
+      offer.convertedProductId && !requestedOfferIds.has(offer.id));
+    const offers = [...normalizedOffers, ...retainedPoliciedOffers].map((offer) => {
+      const previousOffer = previousOffers.find((entry) => entry.id === offer.id);
+      if (previousOffer?.convertedProductId) {
+        return { ...offer, status: "policied" as const, convertedProductId: previousOffer.convertedProductId };
+      }
+      if (offer.status !== "policied") {
+        return { ...offer, convertedProductId: undefined };
+      }
+      if (previousOffer?.status !== "accepted" && previousOffer?.status !== "policied") {
+        throw new Error("Nur zuvor angenommene Angebote können policiert werden.");
+      }
+      const productId = `product-from-offer-${offer.id}`;
+      if (!productDetails.some((product) => product.id === productId)) {
+        productDetails.push(buildLeadProductRecord({
+          id: productId,
+          category: offer.category,
+          label: offer.label,
+          premium: offer.premium,
+          paymentMethod: offer.paymentMethod,
+          valuationSum: offer.valuationSum,
+          startDate: offer.startDate,
+          endDate: offer.endDate,
+          applicationStatus: "active",
+          createdAt: new Date().toISOString(),
+        }));
+      }
+      return { ...offer, convertedProductId: productId };
+    });
     const nextLead: Lead = {
       ...lead,
       status: updates.status ?? lead.status,
@@ -851,8 +890,9 @@ export async function updateLeadDetails(
       foundedYear: updates.foundedYear ?? lead.foundedYear,
       employeeCount: updates.employeeCount ?? lead.employeeCount,
       vatId: updates.vatId ?? lead.vatId,
-      products: updates.products ?? lead.products,
-      productDetails: normalizeLeadProductDetails(updates.productDetails ?? lead.productDetails ?? lead.products),
+      products: updates.products ?? (productDetails.length ? productDetails.map((product) => product.label) : undefined),
+      productDetails: productDetails.length ? productDetails : undefined,
+      offers: offers.length ? offers : undefined,
       affiliations: normalizeLeadAffiliations(updates.affiliations ?? lead.affiliations),
       topic: lifecycle === "customer" && customerKind === "firma" ? "" : updates.topic ?? lead.topic,
       note: updates.note ?? lead.note,
@@ -893,6 +933,7 @@ export async function updateLeadDetails(
       vatId: lead.vatId,
       products: lead.products,
       productDetails: lead.productDetails,
+      offers: lead.offers,
       affiliations: lead.affiliations,
       topic: lead.topic,
       note: lead.note,
@@ -930,6 +971,7 @@ export async function updateLeadDetails(
       vatId: nextLead.vatId,
       products: nextLead.products,
       productDetails: nextLead.productDetails,
+      offers: nextLead.offers,
       affiliations: nextLead.affiliations,
       topic: nextLead.topic,
       note: nextLead.note,

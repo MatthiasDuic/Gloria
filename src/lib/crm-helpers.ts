@@ -1,4 +1,4 @@
-import type { CallReport, CallSource, DashboardData, Lead, LeadProductDetail, LeadTask } from "./types";
+import type { CallReport, CallSource, DashboardData, Lead, LeadOfferDetail, LeadOfferStatus, LeadProductDetail, LeadTask } from "./types";
 
 export type CrmWorkspace = "dashboard" | "campaigns" | "companies" | "private" | "calendar" | "profile";
 export type CrmCampaignTab = "lists" | "prospects" | "followups" | "calls";
@@ -301,6 +301,7 @@ export function buildLeadProductRecord(input: Partial<LeadProductDetail> & { cat
     contractNumber: input.contractNumber?.trim() || undefined,
     premium: input.premium?.trim() || undefined,
     paymentMethod: input.paymentMethod?.trim() || "monatlich",
+    valuationSum: input.valuationSum?.trim() || undefined,
     productType: input.productType?.trim() || undefined,
     energyType: input.energyType?.trim() || undefined,
     startDate: input.startDate?.trim() || undefined,
@@ -342,6 +343,173 @@ export function normalizeLeadProductDetails(input: unknown): LeadProductDetail[]
     })
     .filter((entry): entry is LeadProductDetail => Boolean(entry));
 
+  return next.length ? next : undefined;
+}
+
+export function isLegacyLeadOfferProduct(product: LeadProductDetail): boolean {
+  return product.applicationStatus === "interested"
+    || product.applicationStatus === "application_submitted"
+    || product.applicationStatus === "rejected";
+}
+
+export function migrateLegacyLeadOffer(product: LeadProductDetail): LeadOfferDetail {
+  return {
+    id: `legacy-offer-${product.id}`,
+    category: product.category,
+    label: product.label,
+    premium: product.premium,
+    paymentMethod: product.paymentMethod,
+    valuationSum: product.valuationSum,
+    expectedUnits: product.expectedUnits,
+    expectedCommissionEUR: product.expectedCommissionEUR,
+    startDate: product.startDate,
+    endDate: product.endDate,
+    status: product.applicationStatus === "rejected" ? "rejected" : "open",
+    createdAt: product.createdAt,
+  };
+}
+
+export const PAYMENT_FREQUENCIES = [
+  { value: "monatlich", label: "Monatlich", paymentsPerYear: 12 },
+  { value: "vierteljährlich", label: "Vierteljährlich", paymentsPerYear: 4 },
+  { value: "halbjährlich", label: "Halbjährlich", paymentsPerYear: 2 },
+  { value: "jährlich", label: "Jährlich", paymentsPerYear: 1 },
+  { value: "einmalig", label: "Einmalig", paymentsPerYear: 1 },
+] as const;
+
+export function parseEuroAmount(value: string | number | undefined): number | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  const raw = value?.trim().replace(/[€\s]/g, "") || "";
+  if (!raw) return undefined;
+  const normalized = raw.includes(",") ? raw.replace(/\./g, "").replace(",", ".") : raw;
+  const amount = Number(normalized);
+  return Number.isFinite(amount) ? amount : undefined;
+}
+
+export function calculateAnnualContribution(premium?: string, paymentMethod?: string): number | undefined {
+  const amount = parseEuroAmount(premium);
+  const frequency = PAYMENT_FREQUENCIES.find((item) => item.value === paymentMethod);
+  if (amount === undefined || amount < 0 || !frequency) return undefined;
+  return Math.round(amount * 100) * frequency.paymentsPerYear / 100;
+}
+
+export function validateLeadProducts(input: unknown): string | undefined {
+  if (!Array.isArray(input)) return "Die Produktdaten sind ungültig.";
+  for (const [index, rawProduct] of input.entries()) {
+    if (!rawProduct || typeof rawProduct !== "object" || Array.isArray(rawProduct)) {
+      return `Produkt ${index + 1} ist ungültig.`;
+    }
+    const product = rawProduct as Partial<LeadProductDetail>;
+    if (typeof product.category !== "string" || !product.category.trim()
+      || typeof product.label !== "string" || !product.label.trim()) {
+      return `Produkt ${index + 1}: Produktkategorie und Produktname sind erforderlich.`;
+    }
+    for (const [field, value] of Object.entries(product)) {
+      if (value !== undefined && ["id", "insurer", "contractNumber", "premium", "paymentMethod", "valuationSum", "productType", "energyType", "startDate", "endDate", "notes", "documentName", "documentUrl", "createdAt"].includes(field) && typeof value !== "string") {
+        return `Produkt ${index + 1}: Das Feld ${field} ist ungültig.`;
+      }
+    }
+    if (product.premium !== undefined && product.premium !== "") {
+      const amount = parseEuroAmount(product.premium);
+      if (amount === undefined || amount < 0) return `Produkt ${index + 1}: Der Beitrag muss eine gültige nichtnegative Summe sein.`;
+    }
+    const startDate = typeof product.startDate === "string" ? product.startDate : "";
+    const endDate = typeof product.endDate === "string" ? product.endDate : "";
+    if (startDate && !Number.isFinite(Date.parse(startDate))) return `Produkt ${index + 1}: Der Beginn ist ungültig.`;
+    if (endDate && !Number.isFinite(Date.parse(endDate))) return `Produkt ${index + 1}: Der Ablauf ist ungültig.`;
+    if (startDate && endDate && endDate < startDate) return `Produkt ${index + 1}: Der Ablauf muss nach dem Beginn liegen.`;
+  }
+  return undefined;
+}
+
+export function validateLeadOffers(input: unknown): string | undefined {
+  if (!Array.isArray(input)) return "Die Angebotsdaten sind ungültig.";
+  const seenIds = new Set<string>();
+  for (const [index, rawOffer] of input.entries()) {
+    if (!rawOffer || typeof rawOffer !== "object" || Array.isArray(rawOffer)) {
+      return `Angebot ${index + 1} ist ungültig.`;
+    }
+    const offer = rawOffer as Partial<LeadOfferDetail>;
+    const category = typeof offer.category === "string" ? offer.category.trim() : "";
+    const label = typeof offer.label === "string" ? offer.label.trim() : "";
+    const id = typeof offer.id === "string" ? offer.id.trim() : "";
+    if (!id || seenIds.has(id)) return `Angebot ${index + 1} hat keine eindeutige Kennung.`;
+    seenIds.add(id);
+    if (!category || !label) return `Angebot ${index + 1}: Produktkategorie und Produktname sind erforderlich.`;
+    if (!["open", "accepted", "policied", "rejected"].includes(String(offer.status))) {
+      return `Angebot ${index + 1}: Der Status ist ungültig.`;
+    }
+    for (const [field, value] of Object.entries(offer)) {
+      if (value !== undefined && ["premium", "paymentMethod", "valuationSum", "startDate", "endDate", "convertedProductId", "createdAt"].includes(field) && typeof value !== "string") {
+        return `Angebot ${index + 1}: Das Feld ${field} ist ungültig.`;
+      }
+    }
+    for (const [field, value] of [["Beitrag", offer.premium], ["Wertungssumme", offer.valuationSum]] as const) {
+      if (value !== undefined && value !== "") {
+        const amount = parseEuroAmount(value);
+        if (amount === undefined || amount < 0) return `Angebot ${index + 1}: ${field} muss eine gültige nichtnegative Summe sein.`;
+      }
+    }
+    for (const [field, value] of [["Erwartete Einheiten", offer.expectedUnits], ["Erwartete Provision", offer.expectedCommissionEUR]] as const) {
+      if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0)) {
+        return `Angebot ${index + 1}: ${field} muss eine gültige nichtnegative Zahl sein.`;
+      }
+    }
+    const startDate = typeof offer.startDate === "string" ? offer.startDate : "";
+    const endDate = typeof offer.endDate === "string" ? offer.endDate : "";
+    if (startDate && !Number.isFinite(Date.parse(startDate))) return `Angebot ${index + 1}: Der Beginn ist ungültig.`;
+    if (endDate && !Number.isFinite(Date.parse(endDate))) return `Angebot ${index + 1}: Der Ablauf ist ungültig.`;
+    if (startDate && endDate && endDate < startDate) return `Angebot ${index + 1}: Der Ablauf muss nach dem Beginn liegen.`;
+    if (offer.status === "policied") {
+      const premium = parseEuroAmount(offer.premium);
+      if (premium === undefined || premium <= 0) return `Angebot ${index + 1}: Für die Policierung ist ein Beitrag größer als 0 erforderlich.`;
+      if (!PAYMENT_FREQUENCIES.some((item) => item.value === offer.paymentMethod)) {
+        return `Angebot ${index + 1}: Bitte eine gültige Zahlungsweise auswählen.`;
+      }
+      if (category.toLocaleLowerCase().includes("vorsorge")) {
+        const valuationSum = parseEuroAmount(offer.valuationSum);
+        if (valuationSum === undefined || valuationSum <= 0) {
+          return `Angebot ${index + 1}: Für Vorsorge ist zur Policierung eine Wertungssumme erforderlich.`;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+export function normalizeLeadOffers(input: unknown): LeadOfferDetail[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  const next = input
+    .map((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+      const offer = entry as Partial<LeadOfferDetail>;
+      const category = typeof offer.category === "string" ? offer.category.trim() : "";
+      const label = typeof offer.label === "string" ? offer.label.trim() : "";
+      if (!category || !label) return null;
+      const status: LeadOfferStatus = ["open", "accepted", "policied", "rejected"].includes(String(offer.status))
+        ? offer.status as LeadOfferStatus
+        : "open";
+      const finiteNonnegative = (value: unknown) =>
+        typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+      return {
+        id: typeof offer.id === "string" && offer.id.trim()
+          ? offer.id.trim()
+          : `offer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        category,
+        label,
+        premium: typeof offer.premium === "string" ? offer.premium.trim() || undefined : undefined,
+        paymentMethod: typeof offer.paymentMethod === "string" ? offer.paymentMethod.trim() || undefined : undefined,
+        valuationSum: typeof offer.valuationSum === "string" ? offer.valuationSum.trim() || undefined : undefined,
+        expectedUnits: finiteNonnegative(offer.expectedUnits),
+        expectedCommissionEUR: finiteNonnegative(offer.expectedCommissionEUR),
+        startDate: typeof offer.startDate === "string" ? offer.startDate.trim() || undefined : undefined,
+        endDate: typeof offer.endDate === "string" ? offer.endDate.trim() || undefined : undefined,
+        status,
+        convertedProductId: typeof offer.convertedProductId === "string" ? offer.convertedProductId.trim() || undefined : undefined,
+        createdAt: typeof offer.createdAt === "string" && offer.createdAt ? offer.createdAt : new Date().toISOString(),
+      };
+    })
+    .filter((entry): entry is LeadOfferDetail => Boolean(entry));
   return next.length ? next : undefined;
 }
 

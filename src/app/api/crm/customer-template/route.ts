@@ -16,7 +16,6 @@ const customerHeaders = [
   "E-Mail",
   "Website",
   "Branche",
-  "Gesamtadresse",
   "Straße und Hausnummer",
   "PLZ",
   "Ort",

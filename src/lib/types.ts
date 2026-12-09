@@ -113,6 +113,7 @@ export interface LeadProductDetail {
   contractNumber?: string;
   premium?: string;
   paymentMethod?: string;
+  valuationSum?: string;
   productType?: string;
   energyType?: string;
   startDate?: string;
@@ -123,6 +124,24 @@ export interface LeadProductDetail {
   notes?: string;
   documentName?: string;
   documentUrl?: string;
+  createdAt: string;
+}
+
+export type LeadOfferStatus = "open" | "accepted" | "policied" | "rejected";
+
+export interface LeadOfferDetail {
+  id: string;
+  category: string;
+  label: string;
+  premium?: string;
+  paymentMethod?: string;
+  valuationSum?: string;
+  expectedUnits?: number;
+  expectedCommissionEUR?: number;
+  startDate?: string;
+  endDate?: string;
+  status: LeadOfferStatus;
+  convertedProductId?: string;
   createdAt: string;
 }
 
@@ -161,6 +180,7 @@ export interface Lead {
   vatId?: string;
   products?: string[];
   productDetails?: LeadProductDetail[];
+  offers?: LeadOfferDetail[];
   affiliations?: LeadAffiliation[];
   emailHistory?: LeadEmailActivity[];
   tasks?: LeadTask[];

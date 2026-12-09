@@ -236,6 +236,61 @@ test("callback rescheduling and completion persist without changing another user
   assert.equal((await storage.getLeadById(other.id, "other-user"))?.nextCallAt, other.nextCallAt);
 });
 
+test("policied offers are added to existing products once and remain in the offer history", async () => {
+  const existingProduct = {
+    id: "product-existing", category: "Krankenversicherung", label: "Bestandsschutz",
+    contractNumber: "V-123", premium: "80", paymentMethod: "monatlich",
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  await seed([{ ...sampleLead, lifecycle: "customer", productDetails: [existingProduct] }]);
+  const offer = {
+    id: "offer-policied", category: "Vorsorge", label: "Rentenversicherung",
+    premium: "125,50", paymentMethod: "monatlich", valuationSum: "25000",
+    expectedUnits: 1, expectedCommissionEUR: 450, startDate: "2026-12-01",
+    endDate: "2046-12-01", status: "policied" as const, createdAt: "2026-11-20T12:00:00.000Z",
+  };
+
+  await storage.updateLeadDetails(sampleLead.id, { offers: [{ ...offer, status: "accepted" }] }, sampleLead.userId);
+  await storage.updateLeadDetails(sampleLead.id, { offers: [offer] }, sampleLead.userId);
+  let lead = await storage.getLeadById(sampleLead.id, sampleLead.userId);
+  assert.equal(lead?.productDetails?.length, 2);
+  assert.equal(lead?.productDetails?.[1].contractNumber, undefined);
+  assert.equal(lead?.productDetails?.[1].valuationSum, "25000");
+  assert.equal(lead?.productDetails?.[1].applicationStatus, "active");
+  assert.ok(lead?.offers?.[0].convertedProductId);
+
+  await storage.updateLeadDetails(sampleLead.id, {
+    offers: [{ ...offer, status: "accepted" }],
+  }, sampleLead.userId);
+  lead = await storage.getLeadById(sampleLead.id, sampleLead.userId);
+  assert.equal(lead?.productDetails?.length, 2);
+  assert.equal(lead?.offers?.length, 1);
+  assert.equal(lead?.offers?.[0].status, "policied");
+});
+
+test("legacy applications move into offers without losing products or commission forecasts", async () => {
+  const activeProduct = {
+    id: "product-active", category: "Krankenversicherung", label: "Bestand",
+    applicationStatus: "active" as const, createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  const legacyApplication = {
+    id: "application-old", category: "Vorsorge", label: "Altersvorsorge",
+    premium: "80", paymentMethod: "monatlich", valuationSum: "30000",
+    applicationStatus: "application_submitted" as const,
+    expectedUnits: 1, expectedCommissionEUR: 320,
+    createdAt: "2026-02-01T00:00:00.000Z",
+  };
+  await seed([{ ...sampleLead, productDetails: [activeProduct, legacyApplication] }]);
+
+  await storage.updateLeadDetails(sampleLead.id, { note: "Aktualisiert" }, sampleLead.userId);
+  const lead = await storage.getLeadById(sampleLead.id, sampleLead.userId);
+  assert.deepEqual(lead?.productDetails?.map((product) => product.id), ["product-active"]);
+  assert.equal(lead?.offers?.[0].id, "legacy-offer-application-old");
+  assert.equal(lead?.offers?.[0].status, "open");
+  assert.equal(lead?.offers?.[0].expectedCommissionEUR, 320);
+  assert.equal(lead?.offers?.[0].valuationSum, "30000");
+});
+
 test("bulk contact deletion removes only selected user-owned contacts and preserves reports", async () => {
   const { POST } = await import("../app/api/campaigns/lists/route");
   const { createSessionToken, SESSION_COOKIE_NAME } = await import("./session");

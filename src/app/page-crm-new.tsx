@@ -2,10 +2,10 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import GloriaAppShell, { type GloriaAppView } from "@/components/GloriaAppShell";
-import type { CrmSavedView, CrmUiPreferences, DashboardData, Lead, LeadProductDetail, TopicPolicyConfig, Topic } from "@/lib/types";
+import type { CrmSavedView, CrmUiPreferences, DashboardData, Lead, LeadOfferDetail, LeadProductDetail, TopicPolicyConfig, Topic } from "@/lib/types";
 import { TOPICS } from "@/lib/types";
 import topicPolicyDefaults from "../../data/topic-policies.json";
-import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, getCompanyContactPersons, getCallSource, getCallWorkspaceData, getCrmWorkspaceLeads, isCrmFirmListLead, isLeadCustomer, type CampaignContactSelection, type CrmCalendarEntry, type CrmCampaignTab, type CrmWorkspace } from "@/lib/crm-helpers";
+import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, calculateAnnualContribution, getCompanyContactPersons, getCallSource, getCallWorkspaceData, getCrmWorkspaceLeads, isCrmFirmListLead, isLeadCustomer, isLegacyLeadOfferProduct, migrateLegacyLeadOffer, parseEuroAmount, PAYMENT_FREQUENCIES, validateLeadOffers, type CampaignContactSelection, type CrmCalendarEntry, type CrmCampaignTab, type CrmWorkspace } from "@/lib/crm-helpers";
 import { parseReportTranscriptFallback } from "@/lib/transcript-utils";
 import { saveCalendarCallback } from "@/lib/calendar-view";
 import { MAX_CONCURRENT_OUTBOUND_CALLS } from "@/lib/outbound-call-queue-constants";
@@ -154,7 +154,6 @@ type ManualCustomerDraft = {
   email: string;
   website: string;
   industry: string;
-  address: string;
   addressStreet: string;
   addressPostalCode: string;
   addressCity: string;
@@ -192,6 +191,18 @@ function formatDate(value?: string) {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(value));
+}
+
+function formatCurrencyEUR(value?: number) {
+  if (value === undefined || !Number.isFinite(value)) return "–";
+  return new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(value);
+}
+
+function getLeadProductCount(lead: Pick<Lead, "productDetails" | "products">) {
+  if (lead.productDetails?.length) {
+    return lead.productDetails.filter((product) => !isLegacyLeadOfferProduct(product)).length;
+  }
+  return lead.products?.length || 0;
 }
 
 function formatOutcomeLabel(value?: string): string {
@@ -399,7 +410,13 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   const [crmSyncPendingRequest, setCrmSyncPendingRequest] = useState<{ eventId: string; updatesKey: string } | null>(null);
   const [crmSyncing, setCrmSyncing] = useState(false);
   const [productDrafts, setProductDrafts] = useState<LeadProductDetail[]>([]);
-  const [newProductDraft, setNewProductDraft] = useState({ category: "", label: "", applicationStatus: "interested" as LeadProductDetail["applicationStatus"], expectedUnits: "", expectedCommissionEUR: "", notes: "" });
+  const [offerDrafts, setOfferDrafts] = useState<LeadOfferDetail[]>([]);
+  const [newProductDraft, setNewProductDraft] = useState({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "" });
+  const [newOfferDraft, setNewOfferDraft] = useState({
+    category: "", label: "", premium: "", paymentMethod: "monatlich", valuationSum: "",
+    expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "",
+    status: "open" as "open" | "accepted" | "rejected",
+  });
   const [leadTaskAssignee, setLeadTaskAssignee] = useState<"user" | "gloria">("user");
   const [leadTaskTitleDraft, setLeadTaskTitleDraft] = useState("");
   const [leadTaskDueAtDraft, setLeadTaskDueAtDraft] = useState("");
@@ -420,7 +437,6 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     email: "",
     website: "",
     industry: "",
-    address: "",
     addressStreet: "",
     addressPostalCode: "",
     addressCity: "",
@@ -913,7 +929,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     }
 
     const listName = `${draft.owner} | Manuell hinzugefügt`;
-    const header = "customerOwner,customerKind,company,contactName,phone,directDial,email,website,industry,address,addressStreet,addressPostalCode,addressCity,addressCountry,birthDate,registryNumber,registryCourt,foundedYear,employeeCount,vatId,note";
+    const header = "customerOwner,customerKind,company,contactName,phone,directDial,email,website,industry,addressStreet,addressPostalCode,addressCity,addressCountry,birthDate,registryNumber,registryCourt,foundedYear,employeeCount,vatId,note";
     const row = [
       escapeCsvCell(draft.owner),
       escapeCsvCell(draft.customerKind),
@@ -924,7 +940,6 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       escapeCsvCell(draft.email),
       escapeCsvCell(draft.website),
       escapeCsvCell(draft.industry),
-      escapeCsvCell(draft.address),
       escapeCsvCell(draft.addressStreet),
       escapeCsvCell(draft.addressPostalCode),
       escapeCsvCell(draft.addressCity),
@@ -961,7 +976,6 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         email: "",
         website: "",
         industry: "",
-        address: "",
         addressStreet: "",
         addressPostalCode: "",
         addressCity: "",
@@ -1321,18 +1335,31 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
 
   const handleAddProduct = useCallback(() => {
     const category = newProductDraft.category.trim();
-    if (!category) {
-      setNotice("✗ Bitte eine Produktkategorie eintragen.");
+    const label = newProductDraft.label.trim();
+    const premium = newProductDraft.premium.trim();
+    if (!category || !label || !premium || !newProductDraft.paymentMethod) {
+      setNotice("✗ Produktkategorie, Produktname, Beitrag und Zahlungsweise sind erforderlich.");
+      return;
+    }
+    const parsedPremium = parseEuroAmount(premium);
+    if (parsedPremium === undefined || parsedPremium <= 0) {
+      setNotice("✗ Der Beitrag muss größer als 0 sein.");
+      return;
+    }
+    if (newProductDraft.startDate && newProductDraft.endDate && newProductDraft.endDate < newProductDraft.startDate) {
+      setNotice("✗ Der Ablauf muss nach dem Beginn liegen.");
       return;
     }
     const product: LeadProductDetail = {
       id: `product-${Date.now()}`,
       category,
-      label: newProductDraft.label.trim() || category,
-      applicationStatus: newProductDraft.applicationStatus,
-      expectedUnits: newProductDraft.expectedUnits === "" ? undefined : Number(newProductDraft.expectedUnits),
-      expectedCommissionEUR: newProductDraft.expectedCommissionEUR === "" ? undefined : Number(newProductDraft.expectedCommissionEUR),
-      notes: newProductDraft.notes.trim() || undefined,
+      label,
+      contractNumber: newProductDraft.contractNumber.trim() || undefined,
+      premium,
+      paymentMethod: newProductDraft.paymentMethod,
+      startDate: newProductDraft.startDate || undefined,
+      endDate: newProductDraft.endDate || undefined,
+      applicationStatus: "active",
       createdAt: new Date().toISOString(),
     };
     const nextProducts = [...productDrafts, product];
@@ -1341,8 +1368,46 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       productDetails: nextProducts,
       products: nextProducts.map((entry) => entry.label),
     }, "Produkt hinzugefügt");
-    setNewProductDraft({ category: "", label: "", applicationStatus: "interested", expectedUnits: "", expectedCommissionEUR: "", notes: "" });
+    setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "" });
   }, [newProductDraft, productDrafts, updateSelectedLead]);
+
+  const handleSaveOffers = useCallback(() => {
+    const validationError = validateLeadOffers(offerDrafts);
+    if (validationError) {
+      setNotice(`✗ ${validationError}`);
+      return;
+    }
+    void updateSelectedLead({ offers: offerDrafts }, "Angebote gespeichert");
+  }, [offerDrafts, updateSelectedLead]);
+
+  const handleAddOffer = useCallback(() => {
+    const offer: LeadOfferDetail = {
+      id: `offer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      category: newOfferDraft.category.trim(),
+      label: newOfferDraft.label.trim(),
+      premium: newOfferDraft.premium.trim() || undefined,
+      paymentMethod: newOfferDraft.paymentMethod,
+      valuationSum: newOfferDraft.valuationSum.trim() || undefined,
+      expectedUnits: newOfferDraft.expectedUnits === "" ? undefined : Number(newOfferDraft.expectedUnits),
+      expectedCommissionEUR: newOfferDraft.expectedCommissionEUR === "" ? undefined : Number(newOfferDraft.expectedCommissionEUR),
+      startDate: newOfferDraft.startDate || undefined,
+      endDate: newOfferDraft.endDate || undefined,
+      status: newOfferDraft.status,
+      createdAt: new Date().toISOString(),
+    };
+    const nextOffers = [...offerDrafts, offer];
+    const validationError = validateLeadOffers(nextOffers);
+    if (validationError) {
+      setNotice(`✗ ${validationError}`);
+      return;
+    }
+    setOfferDrafts(nextOffers);
+    void updateSelectedLead({ offers: nextOffers }, "Angebot hinzugefügt");
+    setNewOfferDraft({
+      category: "", label: "", premium: "", paymentMethod: "monatlich", valuationSum: "",
+      expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "", status: "open",
+    });
+  }, [newOfferDraft, offerDrafts, updateSelectedLead]);
 
   const handleConvertProspect = useCallback(async (lead: Lead) => {
     setBusy(true);
@@ -1932,14 +1997,28 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       customerKind: selectedLead.customerKind,
       customerOwner: selectedLead.customerOwner,
     } : null);
-    setProductDrafts(selectedLead
+    const allProductDetails = selectedLead
       ? selectedLead.productDetails || (selectedLead.products || []).map((label, index) => ({
         id: `legacy-product-${selectedLead.id}-${index}`,
         category: label,
         label,
         createdAt: new Date(0).toISOString(),
       }))
-      : []);
+      : [];
+    const currentOffers = selectedLead?.offers || [];
+    const currentOfferIds = new Set(currentOffers.map((offer) => offer.id));
+    setProductDrafts(allProductDetails.filter((product) => !isLegacyLeadOfferProduct(product)));
+    setOfferDrafts([
+      ...currentOffers,
+      ...allProductDetails.filter(isLegacyLeadOfferProduct)
+        .map(migrateLegacyLeadOffer)
+        .filter((offer) => !currentOfferIds.has(offer.id)),
+    ]);
+    setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "" });
+    setNewOfferDraft({
+      category: "", label: "", premium: "", paymentMethod: "monatlich", valuationSum: "",
+      expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "", status: "open",
+    });
     setLeadTaskTitleDraft("");
     setLeadTaskDueAtDraft("");
     setLeadTaskAssignee("user");
@@ -1956,6 +2035,13 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   useEffect(() => {
     setDetailTab("overview");
   }, [selectedLead?.id]);
+
+  useEffect(() => {
+    const customerKind = leadDetailsDraft?.customerKind ?? selectedLead?.customerKind;
+    if (selectedLead && isLeadCustomer(selectedLead) && customerKind === "privat" && detailTab === "crm") {
+      setDetailTab("overview");
+    }
+  }, [selectedLead?.id, selectedLead?.customerKind, leadDetailsDraft?.customerKind, detailTab]);
 
   // ========================================================================
   // RENDER FUNCTIONS
@@ -2137,7 +2223,9 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
 
   function renderContacts() {
     const isCustomerWorkspace = activeView === "companies";
-    const forecast = filteredLeads.flatMap((lead) => lead.productDetails || []);
+    const forecast = filteredLeads.flatMap((lead) => lead.offers || []);
+    const legacyOffers = filteredLeads.flatMap((lead) => (lead.productDetails || []).filter(isLegacyLeadOfferProduct));
+    const productCount = filteredLeads.reduce((count, lead) => count + getLeadProductCount(lead), 0);
     const sortValue = (lead: Lead, column: ContactSortColumn): string | number | undefined => {
       switch (column) {
         case "company": return lead.company;
@@ -2152,7 +2240,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         case "city": return lead.addressCity || getCrmCompanyField(lead, "city");
         case "topic": return lead.topic;
         case "status": return leadAmpelById.get(lead.id)?.label;
-        case "products": return (lead.productDetails || lead.products || []).length;
+        case "products": return getLeadProductCount(lead);
         case "attempts": return lead.attempts;
       }
     };
@@ -2175,7 +2263,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           {isCustomerWorkspace ? (
             <div className="workspace-heading">
               <div><div className="eyebrow">Kundenbestand</div><h2>Kunden</h2><p>Firmen- und Privatkunden, Ansprechpartner und Produkte verwalten.</p></div>
-              <div className="customer-totals"><strong>{filteredLeads.length} Kunden</strong><span>{forecast.length} Produkte</span><span>{forecast.reduce((sum, product) => sum + (product.expectedCommissionEUR || 0), 0).toLocaleString("de-DE", { style: "currency", currency: "EUR" })} erwartete Provision</span></div>
+              <div className="customer-totals"><strong>{filteredLeads.length} Kunden</strong><span>{productCount} Produkte</span><span>{forecast.length + legacyOffers.length} Angebote</span><span>{[...forecast, ...legacyOffers].reduce((sum, item) => sum + (item.expectedCommissionEUR || 0), 0).toLocaleString("de-DE", { style: "currency", currency: "EUR" })} erwartete Provision</span></div>
             </div>
           ) : null}
           <div className="contacts-toolbar">
@@ -2248,7 +2336,6 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                     <label>Branche<input className="input" value={addCustomerDraft.industry} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, industry: event.target.value }))} /></label>
                   </>
                 ) : null}
-                <label>Gesamtadresse<input className="input" value={addCustomerDraft.address} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, address: event.target.value }))} /></label>
                 <label>Straße und Hausnummer<input className="input" value={addCustomerDraft.addressStreet} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, addressStreet: event.target.value }))} /></label>
                 <label>PLZ<input className="input" value={addCustomerDraft.addressPostalCode} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, addressPostalCode: event.target.value }))} /></label>
                 <label>Ort<input className="input" value={addCustomerDraft.addressCity} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, addressCity: event.target.value }))} /></label>
@@ -2433,7 +2520,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                           {status?.label}
                         </span>
                       </td> : null}
-                      {!isFirmListContacts ? <td>{isCustomerWorkspace ? (lead.productDetails || lead.products || []).length : lead.attempts}</td> : null}
+                      {!isFirmListContacts ? <td>{isCustomerWorkspace ? getLeadProductCount(lead) : lead.attempts}</td> : null}
                       <td>
                         <div className="task-actions">
                           <button
@@ -2468,6 +2555,9 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
 
   function renderLeadDetail() {
     const companyData = selectedLead?.crmCompanyData || {};
+    const isCustomerRecord = Boolean(selectedLead && isLeadCustomer(selectedLead));
+    const isPrivateCustomer = isCustomerRecord
+      && (leadDetailsDraft?.customerKind ?? selectedLead?.customerKind) === "privat";
     const companyFields = Object.entries(companyData)
       .filter(([key, value]) => !crmRelationKeys.has(key) && value !== null && value !== undefined && value !== "");
     const crmContacts = getCrmRecords(companyData.contactPersons);
@@ -2488,32 +2578,34 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
             </div>
             <div className="subnav" aria-label="Kontaktakte">
               {([
-                ["overview", "Stammdaten"], ["products", "Produkte & Anträge"], ["tasks", "Aufgaben & Notizen"],
+                ["overview", "Stammdaten"], ["products", "Produkte & Angebote"], ["tasks", "Aufgaben & Notizen"],
                 ["history", "Historie"], ["communication", "Kommunikation"], ["crm", "CRM-Daten"],
-              ] as const).filter(([tab]) => tab !== "crm" || Object.keys(companyData).length > 0)
+              ] as const).filter(([tab]) => tab !== "crm" || (Object.keys(companyData).length > 0 && !isPrivateCustomer))
                 .map(([tab, label]) => <button key={tab} className={detailTab === tab ? "active" : ""} aria-pressed={detailTab === tab} onClick={() => setDetailTab(tab)}>{label}</button>)}
             </div>
             <div className="detail-body">
               <div className="detail-section" hidden={detailTab !== "overview"}>
-                <section className="crm-related-data">
-                  <h4>{selectedLead.customerKind === "privat" ? "Kundenkontakt" : "Geschäftsführer / Ansprechpartner"}</h4>
-                  {getCompanyContactPersons(selectedLead).length ? (
-                    <div className="contacts-list">
-                      <table className="contacts-table">
-                        <thead><tr><th>Name</th><th>Funktion</th><th>Geburtsdatum</th></tr></thead>
-                        <tbody>{getCompanyContactPersons(selectedLead).map((person) => (
-                          <tr key={person.name}>
-                            <td><strong>{person.name}</strong></td>
-                            <td>{person.title || "–"}</td>
-                            <td>{person.birthDate || "–"}</td>
-                          </tr>
-                        ))}</tbody>
-                      </table>
-                    </div>
-                  ) : <p className="subtle">Noch keine Ansprechpartner vorhanden.</p>}
-                  {selectedLead.listId?.startsWith("crm-run-") ? <p className="subtle">Anrufziel in diesem Kampagnenkontakt: <strong>{selectedLead.contactName || "Kein namentlicher Ansprechpartner"}</strong></p> : null}
-                </section>
-                <h4>Stamm- und Kommunikationsdaten bearbeiten</h4>
+                {!isPrivateCustomer ? (
+                  <section className="crm-related-data">
+                    <h4>Geschäftsführer / Ansprechpartner</h4>
+                    {getCompanyContactPersons(selectedLead).length ? (
+                      <div className="contacts-list">
+                        <table className="contacts-table">
+                          <thead><tr><th>Name</th><th>Funktion</th><th>Geburtsdatum</th></tr></thead>
+                          <tbody>{getCompanyContactPersons(selectedLead).map((person) => (
+                            <tr key={person.name}>
+                              <td><strong>{person.name}</strong></td>
+                              <td>{person.title || "–"}</td>
+                              <td>{person.birthDate || "–"}</td>
+                            </tr>
+                          ))}</tbody>
+                        </table>
+                      </div>
+                    ) : <p className="subtle">Noch keine Ansprechpartner vorhanden.</p>}
+                    {selectedLead.listId?.startsWith("crm-run-") ? <p className="subtle">Anrufziel in diesem Kampagnenkontakt: <strong>{selectedLead.contactName || "Kein namentlicher Ansprechpartner"}</strong></p> : null}
+                  </section>
+                ) : null}
+                <h4>{isPrivateCustomer ? "Persönliche Stammdaten bearbeiten" : "Kundenstammdaten bearbeiten"}</h4>
                 {leadDetailsDraft ? (
                   <>
                     <div className="add-customer-grid">
@@ -2529,30 +2621,31 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                         company: event.target.value,
                         contactName: current.customerKind === "privat" ? event.target.value : current.contactName,
                       } : current)} /></label>
-                      {leadDetailsDraft.customerKind !== "privat" ? <label>Namen bearbeiten (mit / trennen)<input className="input" placeholder="Mehrere Namen mit / trennen" value={leadDetailsDraft.contactName} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, contactName: event.target.value } : current)} /></label> : null}
+                      {!isPrivateCustomer ? <label>Namen bearbeiten (mit / trennen)<input className="input" placeholder="Mehrere Namen mit / trennen" value={leadDetailsDraft.contactName} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, contactName: event.target.value } : current)} /></label> : null}
                       <label>Telefon<input className="input" type="tel" value={leadDetailsDraft.phone} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, phone: event.target.value } : current)} /></label>
                       <label>Direktwahl / Mobil<input className="input" type="tel" value={leadDetailsDraft.directDial || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, directDial: event.target.value } : current)} /></label>
                       <label>E-Mail<input className="input" type="email" value={leadDetailsDraft.email || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, email: event.target.value } : current)} /></label>
-                      <label>Website<input className="input" type="url" value={leadDetailsDraft.website || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, website: event.target.value } : current)} /></label>
-                      <label>Branche<input className="input" value={leadDetailsDraft.industry || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, industry: event.target.value } : current)} /></label>
-                      <label>Gesamtadresse<input className="input" value={leadDetailsDraft.address || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, address: event.target.value } : current)} /></label>
+                      {!isPrivateCustomer ? <label>Website<input className="input" type="url" value={leadDetailsDraft.website || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, website: event.target.value } : current)} /></label> : null}
+                      {!isPrivateCustomer ? <label>Branche<input className="input" value={leadDetailsDraft.industry || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, industry: event.target.value } : current)} /></label> : null}
                       <label>Straße und Hausnummer<input className="input" value={leadDetailsDraft.addressStreet || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, addressStreet: event.target.value } : current)} /></label>
                       <label>PLZ<input className="input" value={leadDetailsDraft.addressPostalCode || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, addressPostalCode: event.target.value } : current)} /></label>
                       <label>Ort<input className="input" value={leadDetailsDraft.addressCity || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, addressCity: event.target.value } : current)} /></label>
                       <label>Land<input className="input" value={leadDetailsDraft.addressCountry || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, addressCountry: event.target.value } : current)} /></label>
-                      {getCompanyContactPersons(selectedLead).length <= 1 || selectedLead.listId?.startsWith("crm-run-") ? <label>Geburtsdatum des Anrufziels<input className="input" type="date" value={leadDetailsDraft.birthDate || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, birthDate: event.target.value } : current)} /></label> : null}
-                      <label>Handelsregisternummer<input className="input" value={leadDetailsDraft.registryNumber || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, registryNumber: event.target.value } : current)} /></label>
-                      <label>Registergericht<input className="input" value={leadDetailsDraft.registryCourt || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, registryCourt: event.target.value } : current)} /></label>
-                      <label>Gründungsjahr<input className="input" type="number" min="1" step="1" value={leadDetailsDraft.foundedYear} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, foundedYear: event.target.value } : current)} /></label>
-                      <label>Mitarbeiterzahl<input className="input" type="number" min="0" step="1" value={leadDetailsDraft.employeeCount} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, employeeCount: event.target.value } : current)} /></label>
-                      <label>Umsatzsteuer-ID<input className="input" value={leadDetailsDraft.vatId || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, vatId: event.target.value } : current)} /></label>
+                      {isPrivateCustomer || getCompanyContactPersons(selectedLead).length <= 1 || selectedLead.listId?.startsWith("crm-run-") ? <label>{isPrivateCustomer ? "Geburtsdatum" : "Geburtsdatum des Anrufziels"}<input className="input" type="date" value={leadDetailsDraft.birthDate || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, birthDate: event.target.value } : current)} /></label> : null}
+                      {!isPrivateCustomer ? <>
+                        <label>Handelsregisternummer<input className="input" value={leadDetailsDraft.registryNumber || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, registryNumber: event.target.value } : current)} /></label>
+                        <label>Registergericht<input className="input" value={leadDetailsDraft.registryCourt || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, registryCourt: event.target.value } : current)} /></label>
+                        <label>Gründungsjahr<input className="input" type="number" min="1" step="1" value={leadDetailsDraft.foundedYear} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, foundedYear: event.target.value } : current)} /></label>
+                        <label>Mitarbeiterzahl<input className="input" type="number" min="0" step="1" value={leadDetailsDraft.employeeCount} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, employeeCount: event.target.value } : current)} /></label>
+                        <label>Umsatzsteuer-ID<input className="input" value={leadDetailsDraft.vatId || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, vatId: event.target.value } : current)} /></label>
+                      </> : null}
                       <label>Vertriebseinheit<select className="input" value={leadDetailsDraft.customerOwner || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, customerOwner: (event.target.value || undefined) as Lead["customerOwner"] } : current)}>
                         <option value="">Vertriebseinheit</option><option value="Agentur-Duic">Agentur-Duic</option><option value="BarmeniaGothaer">BarmeniaGothaer</option>
                       </select></label>
                     </div>
                     <div className="detail-actions-row">
                       <button className="btn" disabled={busy} onClick={saveLeadStammdaten}>Stammdaten speichern</button>
-                      {selectedLead.callSource === "crm" && Number.isSafeInteger(selectedLead.crmCompanyId) ? (
+                      {!isPrivateCustomer && selectedLead.callSource === "crm" && Number.isSafeInteger(selectedLead.crmCompanyId) ? (
                         <button className="btn ghost" disabled={busy || crmSyncing} onClick={() => void syncSelectedCompanyToCrm()}>
                           {crmSyncing ? "Abgleich läuft..." : "Firmendaten in CRM abgleichen"}
                         </button>
@@ -2560,7 +2653,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                     </div>
                   </>
                 ) : null}
-                {selectedLead.callSource === "crm" ? (
+                {selectedLead.callSource === "crm" && !isPrivateCustomer ? (
                   <details className="crm-related-data top-gap">
                     <summary>Alle Stammdatenfelder aus der Firmendatenbank</summary>
                     <dl className="report-facts crm-company-facts">
@@ -2597,7 +2690,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                 <div className="subtle top-gap">Kontaktstatus: {isLeadCustomer(selectedLead) ? "Kunde" : "Interessent"}{isFirmListLeadOrRun(selectedLead) || (isLeadCustomer(selectedLead) && selectedLead.customerKind === "firma") ? "" : ` · Thema: ${selectedLead.topic}`}</div>
               </div>
 
-              <div className="detail-section" hidden={detailTab !== "crm"}>
+              <div className="detail-section" hidden={detailTab !== "crm" || isPrivateCustomer}>
                 <h4>Übertragene Firmendaten</h4>
                 <dl className="report-facts crm-company-facts">
                   {companyFields.map(([key, value]) => {
@@ -2644,32 +2737,97 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
               </div>
 
               <div className="detail-section" hidden={detailTab !== "products"}>
-                <h4>Produkte, Anträge und erwarteter Absatz</h4>
-                {productDrafts.map((product, index) => (
-                  <div className="add-customer-grid top-gap" key={product.id}>
-                    <input className="input" placeholder="Kategorie" value={product.category} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))} />
-                    <input className="input" placeholder="Produkt / Tarif" value={product.label} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} />
-                    <select className="input" value={product.applicationStatus || "interested"} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, applicationStatus: event.target.value as LeadProductDetail["applicationStatus"] } : item))}>
-                      <option value="interested">Interessiert</option><option value="application_submitted">Antrag gestellt</option><option value="active">Aktiv / abgeschlossen</option><option value="rejected">Abgelehnt</option>
-                    </select>
-                    <input className="input" type="number" min="0" step="1" placeholder="Erwartete Einheiten" value={product.expectedUnits ?? ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, expectedUnits: event.target.value === "" ? undefined : Number(event.target.value) } : item))} />
-                    <input className="input" type="number" min="0" step="0.01" placeholder="Erwartete Provision (€)" value={product.expectedCommissionEUR ?? ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, expectedCommissionEUR: event.target.value === "" ? undefined : Number(event.target.value) } : item))} />
-                    <input className="input" placeholder="Produktnotiz" value={product.notes || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, notes: event.target.value } : item))} />
-                    <button className="btn-small danger" onClick={() => setProductDrafts((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Entfernen</button>
+                <section className="crm-related-data">
+                  <h4>Bestehende Produkte</h4>
+                  <p className="subtle">Hier stehen bereits laufende oder abgeschlossene Verträge. Der Gesamtbeitrag wird auf ein Jahr hochgerechnet.</p>
+                  {productDrafts.length === 0 ? <p className="subtle">Noch keine Produkte hinterlegt.</p> : null}
+                  {productDrafts.map((product, index) => {
+                    const annualContribution = calculateAnnualContribution(product.premium, product.paymentMethod);
+                    return (
+                      <div className="add-customer-grid top-gap" key={product.id}>
+                        <label>Produktkategorie<input className="input" value={product.category} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))} /></label>
+                        <label>Produktname<input className="input" value={product.label} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} /></label>
+                        <label>Vertragsnummer<input className="input" value={product.contractNumber || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, contractNumber: event.target.value } : item))} /></label>
+                        <label>Beitrag (€)<input className="input" inputMode="decimal" value={product.premium || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, premium: event.target.value } : item))} /></label>
+                        <label>Zahlungsweise<select className="input" value={product.paymentMethod || "monatlich"} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, paymentMethod: event.target.value } : item))}>
+                          {!PAYMENT_FREQUENCIES.some((frequency) => frequency.value === product.paymentMethod) && product.paymentMethod ? <option value={product.paymentMethod}>{product.paymentMethod}</option> : null}
+                          {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
+                        </select></label>
+                        <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(annualContribution)}</div>
+                        <label>Beginn<input className="input" type="date" value={product.startDate || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, startDate: event.target.value || undefined } : item))} /></label>
+                        <label>Ablauf<input className="input" type="date" value={product.endDate || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, endDate: event.target.value || undefined } : item))} /></label>
+                        <button className="btn-small danger" onClick={() => setProductDrafts((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Entfernen</button>
+                      </div>
+                    );
+                  })}
+                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveProducts}>Produkte speichern</button></div>
+                  <h4 className="top-gap">Produkt hinzufügen</h4>
+                  <div className="add-customer-grid">
+                    <label>Produktkategorie *<input className="input" value={newProductDraft.category} onChange={(event) => setNewProductDraft((current) => ({ ...current, category: event.target.value }))} /></label>
+                    <label>Produktname *<input className="input" value={newProductDraft.label} onChange={(event) => setNewProductDraft((current) => ({ ...current, label: event.target.value }))} /></label>
+                    <label>Vertragsnummer<input className="input" value={newProductDraft.contractNumber} onChange={(event) => setNewProductDraft((current) => ({ ...current, contractNumber: event.target.value }))} /></label>
+                    <label>Beitrag (€) *<input className="input" inputMode="decimal" value={newProductDraft.premium} onChange={(event) => setNewProductDraft((current) => ({ ...current, premium: event.target.value }))} /></label>
+                    <label>Zahlungsweise *<select className="input" value={newProductDraft.paymentMethod} onChange={(event) => setNewProductDraft((current) => ({ ...current, paymentMethod: event.target.value }))}>
+                      {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
+                    </select></label>
+                    <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(calculateAnnualContribution(newProductDraft.premium, newProductDraft.paymentMethod))}</div>
+                    <label>Beginn<input className="input" type="date" value={newProductDraft.startDate} onChange={(event) => setNewProductDraft((current) => ({ ...current, startDate: event.target.value }))} /></label>
+                    <label>Ablauf<input className="input" type="date" value={newProductDraft.endDate} onChange={(event) => setNewProductDraft((current) => ({ ...current, endDate: event.target.value }))} /></label>
                   </div>
-                ))}
-                <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveProducts}>Produkte speichern</button></div>
-                <div className="add-customer-grid top-gap">
-                  <input className="input" placeholder="Produktkategorie *" value={newProductDraft.category} onChange={(event) => setNewProductDraft((current) => ({ ...current, category: event.target.value }))} />
-                  <input className="input" placeholder="Produkt / Tarif" value={newProductDraft.label} onChange={(event) => setNewProductDraft((current) => ({ ...current, label: event.target.value }))} />
-                  <select className="input" value={newProductDraft.applicationStatus} onChange={(event) => setNewProductDraft((current) => ({ ...current, applicationStatus: event.target.value as LeadProductDetail["applicationStatus"] }))}>
-                    <option value="interested">Interessiert</option><option value="application_submitted">Antrag gestellt</option><option value="active">Aktiv / abgeschlossen</option><option value="rejected">Abgelehnt</option>
-                  </select>
-                  <input className="input" type="number" min="0" step="1" placeholder="Erwartete Einheiten" value={newProductDraft.expectedUnits} onChange={(event) => setNewProductDraft((current) => ({ ...current, expectedUnits: event.target.value }))} />
-                  <input className="input" type="number" min="0" step="0.01" placeholder="Erwartete Provision (€)" value={newProductDraft.expectedCommissionEUR} onChange={(event) => setNewProductDraft((current) => ({ ...current, expectedCommissionEUR: event.target.value }))} />
-                  <input className="input" placeholder="Notiz" value={newProductDraft.notes} onChange={(event) => setNewProductDraft((current) => ({ ...current, notes: event.target.value }))} />
-                </div>
-                <div className="detail-actions-row"><button className="btn" disabled={busy || !newProductDraft.category.trim()} onClick={handleAddProduct}>Produkt hinzufügen</button></div>
+                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleAddProduct}>Produkt hinzufügen</button></div>
+                </section>
+
+                <section className="crm-related-data top-gap">
+                  <h4>Angebote</h4>
+                  <p className="subtle">Wird ein Angebot als policiert markiert, wird daraus automatisch ein bestehendes Produkt. Das Angebot bleibt hier als Verlauf erhalten.</p>
+                  {offerDrafts.length === 0 ? <p className="subtle">Noch keine Angebote hinterlegt.</p> : null}
+                  {offerDrafts.map((offer, index) => {
+                    const locked = Boolean(offer.convertedProductId);
+                    const hasValuationSum = offer.category.toLocaleLowerCase().includes("vorsorge");
+                    const annualContribution = calculateAnnualContribution(offer.premium, offer.paymentMethod);
+                    return (
+                      <div className="add-customer-grid top-gap" key={offer.id}>
+                        <label>Produktkategorie<input className="input" disabled={locked} value={offer.category} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))} /></label>
+                        <label>Produktname<input className="input" disabled={locked} value={offer.label} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} /></label>
+                        <label>Beitrag (€)<input className="input" inputMode="decimal" disabled={locked} value={offer.premium || ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, premium: event.target.value || undefined } : item))} /></label>
+                        <label>Zahlungsweise<select className="input" disabled={locked} value={offer.paymentMethod || "monatlich"} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, paymentMethod: event.target.value } : item))}>
+                          {!PAYMENT_FREQUENCIES.some((frequency) => frequency.value === offer.paymentMethod) && offer.paymentMethod ? <option value={offer.paymentMethod}>{offer.paymentMethod}</option> : null}
+                          {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
+                        </select></label>
+                        <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(annualContribution)}</div>
+                        {hasValuationSum ? <label>Wertungssumme (€) *<input className="input" inputMode="decimal" disabled={locked} value={offer.valuationSum || ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, valuationSum: event.target.value || undefined } : item))} /></label> : null}
+                        <label>Erwartete Einheiten<input className="input" type="number" min="0" step="1" disabled={locked} value={offer.expectedUnits ?? ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, expectedUnits: event.target.value === "" ? undefined : Number(event.target.value) } : item))} /></label>
+                        <label>Erwartete Provision (€)<input className="input" type="number" min="0" step="0.01" disabled={locked} value={offer.expectedCommissionEUR ?? ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, expectedCommissionEUR: event.target.value === "" ? undefined : Number(event.target.value) } : item))} /></label>
+                        <label>Beginn<input className="input" type="date" disabled={locked} value={offer.startDate || ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, startDate: event.target.value || undefined } : item))} /></label>
+                        <label>Ablauf<input className="input" type="date" disabled={locked} value={offer.endDate || ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, endDate: event.target.value || undefined } : item))} /></label>
+                        <label>Angebotsstatus<select className="input" disabled={locked} value={offer.status} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, status: event.target.value as LeadOfferDetail["status"] } : item))}>
+                          <option value="open">Offen</option><option value="accepted">Angenommen</option>{offer.status === "accepted" || offer.status === "policied" ? <option value="policied">Policiert</option> : null}<option value="rejected">Abgelehnt</option>
+                        </select></label>
+                        {locked ? <p className="subtle">Policiert und als Produkt übernommen. Das Angebot bleibt als Verlauf erhalten.</p> : <button className="btn-small danger" onClick={() => setOfferDrafts((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Entfernen</button>}
+                      </div>
+                    );
+                  })}
+                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveOffers}>Angebote speichern</button></div>
+                  <h4 className="top-gap">Angebot hinzufügen</h4>
+                  <div className="add-customer-grid">
+                    <label>Produktkategorie *<input className="input" value={newOfferDraft.category} onChange={(event) => setNewOfferDraft((current) => ({ ...current, category: event.target.value }))} /></label>
+                    <label>Produktname *<input className="input" value={newOfferDraft.label} onChange={(event) => setNewOfferDraft((current) => ({ ...current, label: event.target.value }))} /></label>
+                    <label>Beitrag (€)<input className="input" inputMode="decimal" value={newOfferDraft.premium} onChange={(event) => setNewOfferDraft((current) => ({ ...current, premium: event.target.value }))} /></label>
+                    <label>Zahlungsweise<select className="input" value={newOfferDraft.paymentMethod} onChange={(event) => setNewOfferDraft((current) => ({ ...current, paymentMethod: event.target.value }))}>
+                      {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
+                    </select></label>
+                    <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(calculateAnnualContribution(newOfferDraft.premium, newOfferDraft.paymentMethod))}</div>
+                    {newOfferDraft.category.toLocaleLowerCase().includes("vorsorge") ? <label>Wertungssumme (€) *<input className="input" inputMode="decimal" value={newOfferDraft.valuationSum} onChange={(event) => setNewOfferDraft((current) => ({ ...current, valuationSum: event.target.value }))} /></label> : null}
+                    <label>Erwartete Einheiten<input className="input" type="number" min="0" step="1" value={newOfferDraft.expectedUnits} onChange={(event) => setNewOfferDraft((current) => ({ ...current, expectedUnits: event.target.value }))} /></label>
+                    <label>Erwartete Provision (€)<input className="input" type="number" min="0" step="0.01" value={newOfferDraft.expectedCommissionEUR} onChange={(event) => setNewOfferDraft((current) => ({ ...current, expectedCommissionEUR: event.target.value }))} /></label>
+                    <label>Beginn<input className="input" type="date" value={newOfferDraft.startDate} onChange={(event) => setNewOfferDraft((current) => ({ ...current, startDate: event.target.value }))} /></label>
+                    <label>Ablauf<input className="input" type="date" value={newOfferDraft.endDate} onChange={(event) => setNewOfferDraft((current) => ({ ...current, endDate: event.target.value }))} /></label>
+                    <label>Angebotsstatus<select className="input" value={newOfferDraft.status} onChange={(event) => setNewOfferDraft((current) => ({ ...current, status: event.target.value as "open" | "accepted" | "rejected" }))}>
+                      <option value="open">Offen</option><option value="accepted">Angenommen</option><option value="rejected">Abgelehnt</option>
+                    </select></label>
+                  </div>
+                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleAddOffer}>Angebot hinzufügen</button></div>
+                </section>
               </div>
 
               <div className="detail-section" hidden={detailTab !== "history"}>

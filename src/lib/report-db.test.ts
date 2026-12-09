@@ -869,23 +869,29 @@ test("Postgres lead writes use bounded batches and preserve all values in one tr
       callSource: "crm",
       crmCompanyId: index + 1,
       crmCompanyData: { industry: "Maschinenbau", documents: [{ content: "document-content" }] },
+      offers: index === 0 ? [{
+        id: "offer-1", category: "Vorsorge", label: "Rente", status: "open" as const,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }] : undefined,
     }));
     assert.equal(await writeLeadsToPostgres(leads, "test-user"), true);
     const inserts = queries.filter(({ sql }) => sql.includes("INSERT INTO gloria_leads"));
     assert.equal(inserts.length, 4);
-    assert.deepEqual(inserts.map(({ values }) => values.length), [3500, 3500, 3500, 35]);
+    assert.deepEqual(inserts.map(({ values }) => values.length), [3600, 3600, 3600, 36]);
     for (const { sql, values } of inserts) {
       const placeholders = [...sql.matchAll(/\$(\d+)/g)].map((match) => Number(match[1]));
       assert.equal(Math.max(...placeholders), values.length);
       assert.equal(placeholders.length, values.length);
     }
     const rows = inserts.flatMap(({ values }) =>
-      Array.from({ length: values.length / 35 }, (_, index) => values.slice(index * 35, (index + 1) * 35)),
+      Array.from({ length: values.length / 36 }, (_, index) => values.slice(index * 36, (index + 1) * 36)),
     );
     assert.deepEqual(rows.map((row) => row[0]), leads.map((lead) => lead.id));
-    assert.deepEqual(rows.map((row) => row[29]), leads.map((lead) => lead.attempts));
+    assert.deepEqual(rows.map((row) => row[29]), leads.map((lead) => lead.status));
+    assert.deepEqual(rows.map((row) => row[30]), leads.map((lead) => lead.attempts));
     assert.equal(rows[0][7], "");
-    assert.deepEqual(JSON.parse(String(rows[0][34])), leads[0].crmCompanyData);
+    assert.deepEqual(JSON.parse(String(rows[0][35])), leads[0].crmCompanyData);
+    assert.deepEqual(JSON.parse(String(rows[0][20])), leads[0].offers);
     assert.equal(queries[0].sql, "BEGIN");
     assert.match(queries[1].sql, /pg_advisory_xact_lock/);
     assert.deepEqual(queries[2], {

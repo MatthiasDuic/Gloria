@@ -9,6 +9,7 @@ import {
   deleteCampaignList,
   deleteFirmList,
   deleteLeads,
+  getLeadById,
   getDashboardData,
   getCampaignListsSummary,
   getFirmListsSummary,
@@ -26,7 +27,7 @@ import { normalizePhoneForDial } from "@/lib/phone-utils";
 import { queueOutboundCall } from "@/lib/outbound-call-queue";
 import { describeCampaignSchedule, isWithinCampaignHours } from "@/lib/campaign-schedule";
 import { syncCrmCompanyEvent } from "@/lib/crm-sync";
-import { CampaignContactSelectionError, type CampaignContactSelection } from "@/lib/crm-helpers";
+import { CampaignContactSelectionError, type CampaignContactSelection, validateLeadOffers, validateLeadProducts } from "@/lib/crm-helpers";
 
 export const runtime = "nodejs";
 
@@ -178,6 +179,26 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "leadId ist erforderlich." }, { status: 400 });
       }
       const updates = { ...(payload.updates || {}) };
+      if (updates.offers !== undefined) {
+        const validationError = validateLeadOffers(updates.offers);
+        if (validationError) return NextResponse.json({ error: validationError }, { status: 400 });
+        const offersToPolicie = updates.offers.filter((offer) => offer.status === "policied");
+        if (offersToPolicie.length > 0) {
+          const currentLead = await getLeadById(leadId, sessionUser.id);
+          if (!currentLead) return NextResponse.json({ error: "Kunde nicht gefunden." }, { status: 404 });
+          const hasUnacceptedOffer = offersToPolicie.some((offer) => {
+            const previousStatus = currentLead.offers?.find((previous) => previous.id === offer.id)?.status;
+            return previousStatus !== "accepted" && previousStatus !== "policied";
+          });
+          if (hasUnacceptedOffer) {
+            return NextResponse.json({ error: "Ein Angebot muss zuerst angenommen werden, bevor es policiert werden kann." }, { status: 400 });
+          }
+        }
+      }
+      if (updates.productDetails !== undefined) {
+        const validationError = validateLeadProducts(updates.productDetails);
+        if (validationError) return NextResponse.json({ error: validationError }, { status: 400 });
+      }
       if (updates.status !== undefined && !["neu", "angerufen", "termin", "absage", "wiedervorlage"].includes(updates.status)) {
         return NextResponse.json({ error: "Ungültiger Kontaktstatus." }, { status: 400 });
       }

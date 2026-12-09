@@ -5,6 +5,7 @@ import {
   buildCrmCalendarEntries,
   buildUnifiedCalendarEntries,
   buildLeadProductRecord,
+  calculateAnnualContribution,
   getLeadCustomerKindFormConfig,
   getCrmWorkspaceLeads,
   getCompanyContactPersons,
@@ -16,6 +17,8 @@ import {
   normalizeLeadAffiliationRole,
   normalizeLeadBirthDate,
   normalizeLeadProductDetails,
+  validateLeadOffers,
+  validateLeadProducts,
   resolveExclusiveDetailModal,
   resolveLeadCompanyValue,
 } from "./crm-helpers.ts";
@@ -272,6 +275,22 @@ test("product normalization preserves application, unit forecast and commission 
   assert.equal(normalized?.applicationStatus, "application_submitted");
   assert.equal(normalized?.expectedUnits, 12);
   assert.equal(normalized?.expectedCommissionEUR, 345.67);
+});
+
+test("annual contribution uses the selected payment frequency and validates policied offers", () => {
+  assert.equal(calculateAnnualContribution("89,50", "monatlich"), 1074);
+  assert.equal(calculateAnnualContribution("1.234,56", "vierteljährlich"), 4938.24);
+  assert.equal(calculateAnnualContribution("200", "einmalig"), 200);
+  assert.equal(calculateAnnualContribution("invalid", "monatlich"), undefined);
+
+  const policiedOffer = {
+    id: "offer-1", category: "Vorsorge", label: "Rentenversicherung",
+    premium: "100", paymentMethod: "monatlich", valuationSum: "25000", status: "policied",
+  };
+  assert.equal(validateLeadOffers([policiedOffer]), undefined);
+  assert.match(validateLeadOffers([{ ...policiedOffer, valuationSum: "" }]) || "", /Wertungssumme/);
+  assert.match(validateLeadOffers([{ ...policiedOffer, startDate: "2026-12-01", endDate: "2026-11-01" }]) || "", /Ablauf/);
+  assert.match(validateLeadProducts([{ id: "p1", category: "Vorsorge", label: "Rente", startDate: "2026-12-01", endDate: "2026-11-01" }]) || "", /Ablauf/);
 });
 
 test("CRM customer workspace includes private customers without mixing them into campaign prospects", () => {

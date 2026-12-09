@@ -960,6 +960,7 @@ async function initializeSchema() {
       address_country TEXT,
       products JSONB,
       product_details JSONB,
+      offers JSONB,
       affiliations JSONB,
       email_history JSONB,
       tasks JSONB,
@@ -1008,6 +1009,7 @@ async function initializeSchema() {
   await db.query(`ALTER TABLE gloria_leads ADD COLUMN IF NOT EXISTS products JSONB;`);
   await db.query(`ALTER TABLE gloria_leads ADD COLUMN IF NOT EXISTS additional_phones JSONB;`);
   await db.query(`ALTER TABLE gloria_leads ADD COLUMN IF NOT EXISTS product_details JSONB;`);
+  await db.query(`ALTER TABLE gloria_leads ADD COLUMN IF NOT EXISTS offers JSONB;`);
   await db.query(`ALTER TABLE gloria_leads ADD COLUMN IF NOT EXISTS affiliations JSONB;`);
   await db.query(`ALTER TABLE gloria_leads ADD COLUMN IF NOT EXISTS email_history JSONB;`);
   await db.query(`ALTER TABLE gloria_leads ADD COLUMN IF NOT EXISTS tasks JSONB;`);
@@ -2490,6 +2492,7 @@ export async function readLeadsFromPostgres(userId?: string): Promise<Lead[] | n
         address_country,
         products,
         product_details,
+        offers,
         affiliations,
         email_history,
         tasks,
@@ -2537,6 +2540,7 @@ export async function readLeadsFromPostgres(userId?: string): Promise<Lead[] | n
       addressCountry: row.address_country ? String(row.address_country) : undefined,
       products: parseJsonTextArray(row.products),
       productDetails: Array.isArray(row.product_details) ? row.product_details : (typeof row.product_details === "string" ? JSON.parse(row.product_details || "[]") : []),
+      offers: Array.isArray(row.offers) ? row.offers : (typeof row.offers === "string" ? JSON.parse(row.offers || "[]") : []),
       affiliations: row.affiliations ? (Array.isArray(row.affiliations) ? row.affiliations : JSON.parse(String(row.affiliations || "[]"))) : undefined,
       emailHistory: parseLeadEmailHistory(row.email_history),
       tasks: parseLeadTasks(row.tasks),
@@ -2605,6 +2609,7 @@ export async function writeLeadsToPostgres(leads: Lead[], userId?: string, repla
           lead.addressCountry || null,
           JSON.stringify((lead.products || []).map((entry) => entry.trim()).filter(Boolean)),
           JSON.stringify(lead.productDetails || null),
+          JSON.stringify(lead.offers || null),
           JSON.stringify(lead.affiliations || null),
           JSON.stringify(lead.emailHistory || []),
           JSON.stringify(lead.tasks || []),
@@ -2647,6 +2652,7 @@ export async function writeLeadsToPostgres(leads: Lead[], userId?: string, repla
             address_country,
             products,
             product_details,
+            offers,
             affiliations,
             email_history,
             tasks,
@@ -2685,6 +2691,7 @@ export async function writeLeadsToPostgres(leads: Lead[], userId?: string, repla
             address_country = EXCLUDED.address_country,
             products = EXCLUDED.products,
             product_details = EXCLUDED.product_details,
+            offers = EXCLUDED.offers,
             affiliations = EXCLUDED.affiliations,
             email_history = EXCLUDED.email_history,
             tasks = EXCLUDED.tasks,
