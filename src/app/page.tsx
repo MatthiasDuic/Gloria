@@ -3147,6 +3147,27 @@ export default function HomePage() {
                 </ul>
                 <p className="subtle">Alle Dienstleister werden ausschließlich im Rahmen der Auftragsverarbeitung genutzt. Es findet keine Weitergabe zu Werbezwecken statt.</p>
               </CollapsiblePanel>
+
+              <CollapsiblePanel id="compliance-technical" title="Technische Systemregeln" collapsible defaultOpen={false}>
+                <div className="settings-overview-grid">
+                  <div className="mini-panel settings-callout">
+                    <h3>Fest im System verdrahtet</h3>
+                    <ul className="subtle playbook-fixed-list top-gap">
+                      <li>Technische Audio- und Pausenmeldungen waehrend Streaming oder Fehlerfaellen.</li>
+                      <li>Das Telnyx-Transferziel ist die im jeweiligen Benutzerkonto hinterlegte reale Rufnummer.</li>
+                      <li>Globale Phasenlogik wie Terminbestaetigung, Websocket-Handling und feste Sicherheitsregeln.</li>
+                    </ul>
+                  </div>
+                  <div className="mini-panel settings-callout">
+                    <h3>Technische Hinweise</h3>
+                    <ul className="subtle playbook-fixed-list top-gap">
+                      <li>Kampagneneinstellungen steuern Ziel und Wissen, nicht aber Telnyx-REST oder den Websocket-Lifecycle.</li>
+                      <li>Die Weiterleitung an Menschen wird technisch über Worker und Telnyx umgesetzt; Kampagnendaten legen nur den Gesprächskontext fest.</li>
+                      <li>Globale Compliance- und Ablaufregeln bleiben separat dokumentiert und sollten nicht in Themenfelder kopiert werden.</li>
+                    </ul>
+                  </div>
+                </div>
+              </CollapsiblePanel>
       </section>
       ) : null}
 
@@ -3156,50 +3177,26 @@ export default function HomePage() {
                 <div className="settings-landing-main">
                   <span className="settings-kicker">Arbeitsbereich verwalten</span>
                   <h2>Alles Wichtige an einem Ort</h2>
-                  <p>Glorias Verhalten, Kampagnenthemen, technische Regeln und Nutzerzugänge klar gegliedert und schnell erreichbar.</p>
+                  <p>Kampagnenthemen, Stimmenvorschau, Lernempfehlungen und Nutzerzugänge klar gegliedert und schnell erreichbar.</p>
                 </div>
                 <div className="settings-landing-stats">
                   <div><small>Kampagnenthemen</small><strong>{playbookTopicOptions.length}</strong></div>
                   {currentUser?.role === "master" ? <div><small>Nutzerkonten</small><strong>{adminUsers.length}</strong></div> : null}
                 </div>
                 <nav className="settings-shortcuts" aria-label="Einstellungsbereiche">
-                  <button type="button" onClick={() => openSettingsSection("settings-global")}>Gloria</button>
+                  <button type="button" onClick={() => openSettingsSection("settings-voice")}>Stimme & Aussprache</button>
+                  <button type="button" onClick={() => openSettingsSection("settings-learning")}>Lernempfehlungen</button>
                   <button type="button" onClick={() => openSettingsSection("settings-campaigns")}>Kampagnen</button>
-                  <button type="button" onClick={() => openSettingsSection("settings-technical")}>System</button>
                   {currentUser?.role === "master" ? (
                     <button type="button" onClick={() => openSettingsSection("settings-users")}>Benutzer & Rechte</button>
                   ) : null}
                 </nav>
               </section>
 
-              <CollapsiblePanel id="settings-global" title="Globale Gloria-Steuerung" collapsible defaultOpen={false}>
+              <CollapsiblePanel id="settings-voice" title="Stimme & Aussprache prüfen" collapsible defaultOpen={false}>
                 <div className="settings-overview-grid">
                   <div className="mini-panel settings-callout">
-                    <h3>Accountweite Standards</h3>
-                    <p className="subtle">
-                      Hier definieren Sie, wie Gloria kontoweit auftreten soll: sprachlich führend, faktenbasiert,
-                      kurz im Dialog und sauber in der Eskalation zu einem Menschen.
-                    </p>
-                    <ul className="subtle playbook-fixed-list top-gap">
-                      <li>Global gilt: maximal zwei kurze Sätze und dann eine klare Frage statt Monologe oder Skriptblöcke.</li>
-                      <li>Gloria soll führen wie eine starke Vertriebsassistentin: warm, präzise, reaktiv und ohne Callcenter-Ton.</li>
-                      <li>Keine erfundenen Zahlen, keine leeren Metaphern, keine unklaren Versprechen. Relevanz zuerst, danach der nächste Schritt.</li>
-                      <li>Menschliche Weiterleitung nur bei echtem Wunsch oder klarer KI-Ablehnung an die reale Rufnummer des Benutzers. Bei Fehlern einen Rückruf anbieten.</li>
-                      <li>Die Batch-Übernahme schreibt diese Standards direkt in die persistenten Topic Policies Ihres Kontos.</li>
-                    </ul>
-                    <p className="subtle top-gap">
-                      Diese Ebene ist bewusst härter formuliert als einzelne Themen-Prompts: Sie setzt die Grundhaltung,
-                      an die sich jedes Thema anschließen muss.
-                    </p>
-                    <div className="row top-gap">
-                      <button className="btn" onClick={() => void applyRecommendedPlaybooksToAccount()} disabled={busy}>
-                        Alle Topic Policies vorbefüllen
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="mini-panel settings-callout">
-                    <h3>Stimme & Aussprache prüfen</h3>
+                    <h3>Vorschau konfigurieren</h3>
                     <p className="subtle">
                       Diese Vorschau prüft Stimme, Tempo und Aussprache für ein Thema. Gesprächsführung,
                       Einwände und Terminierung werden nur in einem echten Testanruf geprüft.
@@ -3230,7 +3227,9 @@ export default function HomePage() {
                     </div>
                   </div>
                 </div>
+              </CollapsiblePanel>
 
+              <CollapsiblePanel id="settings-learning" title="Lernempfehlungen" collapsible defaultOpen={false}>
                 <div className="mini-panel top-gap">
                   <h3>Gloria lernt aus Gesprächen</h3>
                   <ul>
@@ -3282,6 +3281,11 @@ export default function HomePage() {
                       Kampagne löschen
                     </button>
                   </div>
+                </div>
+                <div className="row top-gap">
+                  <button className="btn ghost" onClick={() => void applyRecommendedPlaybooksToAccount()} disabled={busy}>
+                    Empfohlene Standards für alle verfügbaren Themen übernehmen
+                  </button>
                 </div>
                 <div className="playbook-topic-sections top-gap">
                   <section className="playbook-topic-section">
@@ -3852,28 +3856,6 @@ export default function HomePage() {
                 ) : (
                   <p className="subtle">Für diese Kampagne sind noch keine Einstellungen geladen.</p>
                 )}
-              </CollapsiblePanel>
-
-              <CollapsiblePanel id="settings-technical" title="Technische Systemregeln" collapsible defaultOpen={false}>
-                <div className="settings-overview-grid">
-                  <div className="mini-panel settings-callout">
-                    <h3>Fest im System verdrahtet</h3>
-                    <ul className="subtle playbook-fixed-list top-gap">
-                      <li>Technische Audio- und Pausenmeldungen waehrend Streaming oder Fehlerfaellen.</li>
-                      <li>Das Telnyx-Transferziel ist die im jeweiligen Benutzerkonto hinterlegte reale Rufnummer.</li>
-                      <li>Globale Phasenlogik wie Terminbestaetigung, Websocket-Handling und feste Sicherheitsregeln.</li>
-                    </ul>
-                  </div>
-                  <div className="mini-panel settings-callout">
-                    <h3>Technische Hinweise</h3>
-                    <ul className="subtle playbook-fixed-list top-gap">
-                      <li>Kampagneneinstellungen steuern Ziel und Wissen, nicht aber Telnyx-REST oder den Websocket-Lifecycle.</li>
-                      <li>Die Weiterleitung an Menschen wird technisch über Worker und Telnyx umgesetzt; Kampagnendaten legen nur den Gesprächskontext fest.</li>
-                      <li>Globale Compliance- und Ablaufregeln bleiben separat dokumentiert und sollten nicht in Themenfelder kopiert werden.</li>
-                    </ul>
-                    <p className="subtle top-gap">Fuer die vollstaendige Dokumentation siehe den Bereich „Compliance & Ablauf“ in der linken Navigation.</p>
-                  </div>
-                </div>
               </CollapsiblePanel>
 
               <CollapsiblePanel id="settings-users" title="Benutzer & Rechte" collapsible defaultOpen={false}>
