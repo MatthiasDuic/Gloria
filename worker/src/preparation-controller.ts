@@ -137,7 +137,7 @@ function asksSensitiveInformation(questions: string[]): boolean {
 
 function preparationConsentQuestion(state: PreparationState): string {
   return asksSensitiveInformation(state.questions)
-    ? "Zur Vorbereitung frage ich noch ein paar Basisdaten ab, auch zu Behandlungen oder Diagnosen. Passt das?"
+    ? "Zur Vorbereitung frage ich noch ein paar kurze Basisdaten ab. Passt das?"
     : "Für die freiwillige Vorbereitung würde ich Ihnen noch einige kurze Fragen stellen. Ist das für Sie in Ordnung?";
 }
 
@@ -337,6 +337,29 @@ export function advancePreparation(
       };
     }
     if (state.followUpQuestion) {
+      if (/^Welche (?:weitere )?Diagnose wurde gestellt\?$/i.test(state.followUpQuestion)) {
+        return {
+          state: { ...state, followUpQuestion: "Gibt es weitere Diagnosen?", questionRetryCount: 0 },
+          instruction: 'Bestätige die genannte Diagnose knapp und frage, ob es weitere Diagnosen gibt: "Notiert. Gibt es weitere Diagnosen?"',
+          speechText: "Notiert. Gibt es weitere Diagnosen?",
+        };
+      }
+      if (/^Gibt es weitere Diagnosen\?$/i.test(state.followUpQuestion)) {
+        if (/^(?:ja|j[aä]|genau|stimmt)\b/i.test(userText.trim())) {
+          return {
+            state: { ...state, followUpQuestion: "Welche weitere Diagnose wurde gestellt?", questionRetryCount: 0 },
+            instruction: 'Frage ausschließlich nach der weiteren Diagnose: "Welche weitere Diagnose wurde gestellt?"',
+            speechText: "Welche weitere Diagnose wurde gestellt?",
+          };
+        }
+        if (!/^(?:nein|ne|nö|no)\b/i.test(userText.trim())) {
+          return {
+            state,
+            instruction: 'Die Antwort war unklar. Frage noch einmal: "Gibt es weitere Diagnosen?"',
+            speechText: "Gibt es weitere Diagnosen?",
+          };
+        }
+      }
       const next = nextUnansweredQuestion(state, turns, (state.currentQuestionIndex ?? -1) + 1);
       if (next) {
         return {

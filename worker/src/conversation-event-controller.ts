@@ -209,7 +209,7 @@ function objectionReplyGuide(kind: ObjectionKind): string {
     case "send_information":
       return "Sage in einem Satz freundlich, dass allgemeine Unterlagen die eigene Situation kaum abbilden und genau diese Einordnung im kurzen Termin passiert. Stelle danach genau eine Frage: ob ein kurzer, unverbindlicher Termin dafür in Ordnung wäre. Biete keinen Unterlagenversand an und frage nicht nach einer E-Mail-Adresse.";
     case "skepticism":
-      return "Nimm den Zweifel ernst. Erkläre knapp, dass im Termin die eigene Ausgangslage mit nachvollziehbaren Annahmen geprüft wird, nicht mit Versprechen.";
+      return "Nimm den Zweifel ernst. Erkläre knapp: In einem Termin mit Herrn Duic geht es darum, Ihre Ausgangslage zu betrachten und zu prüfen, wie Ihre Gesundheitskosten im Ruhestand planbar werden können.";
     case "no_need":
       return "Akzeptiere die Aussage respektvoll und dränge nicht. Stelle genau eine kurze, offene Rückfrage, die zeigt, ob das Thema wirklich geklärt ist (z. B. ob die künftige Beitragsentwicklung bereits eingeplant ist). Wenn der Kunde erneut ablehnt, verabschiede dich freundlich.";
     case "price":

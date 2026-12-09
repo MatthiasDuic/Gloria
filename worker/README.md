@@ -169,9 +169,9 @@ FALLBACK_TTS_ENABLED=true
   Auch bei **private Krankenversicherung** spricht Gloria am Empfang und
   beim Entscheider von Gesundheitskosten und unterstellt keinen Versicherungsstatus.
   Die Gesundheitsfragen bleiben freiwillige Vorbereitung nach erfolgreicher
-  Buchung und ausdrücklicher Zustimmung; ein Ja zu Behandlungen oder Diagnosen
-  löst eine kurze Rückfrage nach dem konkreten Detail aus. Ziel ist ein knappes
-  Gespräch von höchstens fünf Minuten. Der längere Gesprächsablauf bleibt verfügbar.
+  Buchung und ausdrücklicher Zustimmung; bei einer Diagnose fragt Gloria nach
+  der konkreten Angabe und anschließend, ob weitere Diagnosen vorliegen. Ziel
+  ist ein knappes Gespräch von höchstens fünf Minuten. Der längere Gesprächsablauf bleibt verfügbar.
 - Beim Erstkontakt nennt Gloria ihre KI-Rolle und den tatsächlichen Anlass.
   Sie stellt beim Empfang eine kurze Weiterleitungsfrage und beim Entscheider
   eine Zeitfrage. Nach der Frage wartet sie auf eine Antwort.

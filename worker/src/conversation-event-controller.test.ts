@@ -142,7 +142,8 @@ test("provides a short, concrete reply guide for every objection type", () => {
   assert.match(advisor, /Zweitblick/);
   assert.match(email, /genau eine Frage/);
   assert.match(email, /keinen Unterlagenversand/);
-  assert.match(skepticism, /nachvollziehbaren Annahmen/);
+  assert.match(skepticism, /Ihre Ausgangslage zu betrachten/);
+  assert.match(skepticism, /Gesundheitskosten im Ruhestand planbar werden können/);
 });
 
 test("keeps unclear fragments from changing the flow", () => {

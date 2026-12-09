@@ -142,7 +142,7 @@ test("completes configured closing questions after booking without reasking the 
   });
   let transition = beginPreparation(state, "Donnerstag um elf Uhr", turns);
   assert.equal(transition.state.stage, "awaiting_consent");
-  assert.match(transition.speechText || "", /Basisdaten.*Behandlungen oder Diagnosen/);
+  assert.match(transition.speechText || "", /kurze Basisdaten/);
   const answers = ["Ja.", "Privat.", "Bei der Allianz versichert.", "12. Juli 1974", "Nein.", "Nein."];
   const questions: string[] = [];
   for (const answer of answers) {
@@ -275,7 +275,7 @@ test("asks for explicit consent when configured preparation questions include he
     preparationQuestions: "Gibt es bekannte Diagnosen?",
   }), "Montag um 10 Uhr", []);
 
-  assert.match(transition.speechText || "", /Behandlungen oder Diagnosen/);
+  assert.match(transition.speechText || "", /kurze Basisdaten/);
   assert.match(transition.speechText || "", /Passt das\?/);
 });
 
@@ -296,8 +296,30 @@ test("asks for treatment and diagnosis details after a bare yes", () => {
   transition = advancePreparation(transition.state, "Ja.", []);
   assert.equal(transition.speechText, "Welche Diagnose wurde gestellt?");
   transition = advancePreparation(transition.state, "Bluthochdruck.", []);
+  assert.equal(transition.speechText, "Notiert. Gibt es weitere Diagnosen?");
+  transition = advancePreparation(transition.state, "Nein.", []);
   assert.equal(transition.state.stage, "awaiting_email");
   assert.match(transition.speechText || "", /E-Mail-Adresse/);
+});
+
+test("asks for each additional diagnosis before continuing preparation", () => {
+  const state = createPreparationState({
+    topic: "Krankenversicherung",
+    preparationQuestions: "Gibt es bestehende Diagnosen?\nWie groß sind Sie?",
+  });
+  let transition = beginPreparation(state, "Montag um 10 Uhr", []);
+  transition = advancePreparation(transition.state, "Ja.", []);
+  transition = advancePreparation(transition.state, "Ja.", []);
+  assert.equal(transition.speechText, "Welche Diagnose wurde gestellt?");
+
+  transition = advancePreparation(transition.state, "Tierhaarallergie.", []);
+  assert.equal(transition.speechText, "Notiert. Gibt es weitere Diagnosen?");
+  transition = advancePreparation(transition.state, "Ja.", []);
+  assert.equal(transition.speechText, "Welche weitere Diagnose wurde gestellt?");
+  transition = advancePreparation(transition.state, "Heuschnupfen.", []);
+  assert.equal(transition.speechText, "Notiert. Gibt es weitere Diagnosen?");
+  transition = advancePreparation(transition.state, "Nein.", []);
+  assert.equal(transition.speechText, "Wie groß sind Sie?");
 });
 
 test("skips an invalid preparation answer after three attempts", () => {

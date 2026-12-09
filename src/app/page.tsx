@@ -740,7 +740,7 @@ function buildDraftFromPreset(topic: Topic, existing?: Partial<TopicPolicyConfig
     ),
     pkvHealthIntro: pickText(
       existing?.pkvHealthIntro,
-      "Zur Vorbereitung frage ich noch ein paar Basisdaten ab, auch zu Behandlungen oder Diagnosen. Passt das?",
+      "Zur Vorbereitung frage ich noch ein paar kurze Basisdaten ab. Passt das?",
     ),
     pkvHealthQuestions: pickText(existing?.pkvHealthQuestions, ""),
     gatekeeperTask: pickText(existing?.gatekeeperTask, ""),

@@ -189,7 +189,7 @@ const allDefaultScripts: ScriptConfig[] = [
     consentPrompt:
       'Bevor wir starten: Darf ich das Gespräch zu Schulungs- und Qualitätszwecken aufzeichnen? Bitte antworten Sie mit einem klaren "JA" oder "NEIN".',
     pkvHealthIntro:
-      "Zur Vorbereitung frage ich noch ein paar Basisdaten ab, auch zu Behandlungen oder Diagnosen. Passt das?",
+      "Zur Vorbereitung frage ich noch ein paar kurze Basisdaten ab. Passt das?",
     pkvHealthQuestions: [
       "Sind Sie aktuell privat oder gesetzlich krankenversichert?",
       "Bei welchem Krankenversicherer sind Sie derzeit versichert?",
