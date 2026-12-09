@@ -415,8 +415,12 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   const [newOfferDraft, setNewOfferDraft] = useState({
     category: "", label: "", premium: "", paymentMethod: "monatlich", valuationSum: "",
     expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "",
-    status: "open" as "open" | "accepted" | "rejected",
+    status: "open" as "open" | "accepted" | "policied" | "rejected",
   });
+  const [showProductModal, setShowProductModal] = useState(false);
+  const [showOfferModal, setShowOfferModal] = useState(false);
+  const [editingProductIndex, setEditingProductIndex] = useState<number | null>(null);
+  const [editingOfferIndex, setEditingOfferIndex] = useState<number | null>(null);
   const [leadTaskAssignee, setLeadTaskAssignee] = useState<"user" | "gloria">("user");
   const [leadTaskTitleDraft, setLeadTaskTitleDraft] = useState("");
   const [leadTaskDueAtDraft, setLeadTaskDueAtDraft] = useState("");
@@ -1408,6 +1412,169 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "", status: "open",
     });
   }, [newOfferDraft, offerDrafts, updateSelectedLead]);
+
+  const handleOpenProductModal = useCallback((index?: number) => {
+    if (index !== undefined) {
+      setEditingProductIndex(index);
+      const product = productDrafts[index];
+      setNewProductDraft({
+        category: product.category || "",
+        label: product.label || "",
+        contractNumber: product.contractNumber || "",
+        premium: product.premium || "",
+        paymentMethod: product.paymentMethod || "monatlich",
+        startDate: product.startDate || "",
+        endDate: product.endDate || "",
+      });
+    } else {
+      setEditingProductIndex(null);
+      setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "" });
+    }
+    setShowProductModal(true);
+  }, [productDrafts]);
+
+  const handleCloseProductModal = useCallback(() => {
+    setShowProductModal(false);
+    setEditingProductIndex(null);
+    setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "" });
+  }, []);
+
+  const handleSaveProductModal = useCallback(() => {
+    const category = newProductDraft.category.trim();
+    const label = newProductDraft.label.trim();
+    const premium = newProductDraft.premium.trim();
+    if (!category || !label || !premium || !newProductDraft.paymentMethod) {
+      setNotice("✗ Produktkategorie, Produktname, Beitrag und Zahlungsweise sind erforderlich.");
+      return;
+    }
+    const parsedPremium = parseEuroAmount(premium);
+    if (parsedPremium === undefined || parsedPremium <= 0) {
+      setNotice("✗ Der Beitrag muss größer als 0 sein.");
+      return;
+    }
+    if (newProductDraft.startDate && newProductDraft.endDate && newProductDraft.endDate < newProductDraft.startDate) {
+      setNotice("✗ Der Ablauf muss nach dem Beginn liegen.");
+      return;
+    }
+
+    const product: LeadProductDetail = {
+      id: `product-${Date.now()}`,
+      category,
+      label,
+      contractNumber: newProductDraft.contractNumber.trim() || undefined,
+      premium,
+      paymentMethod: newProductDraft.paymentMethod,
+      startDate: newProductDraft.startDate || undefined,
+      endDate: newProductDraft.endDate || undefined,
+      applicationStatus: "active",
+      createdAt: new Date().toISOString(),
+    };
+
+    let nextProducts: LeadProductDetail[];
+    if (editingProductIndex !== null) {
+      nextProducts = productDrafts.map((item, idx) => idx === editingProductIndex ? product : item);
+    } else {
+      nextProducts = [...productDrafts, product];
+    }
+
+    setProductDrafts(nextProducts);
+    void updateSelectedLead({
+      productDetails: nextProducts,
+      products: nextProducts.map((entry) => entry.label),
+    }, editingProductIndex !== null ? "Produkt bearbeitet" : "Produkt hinzugefügt");
+    handleCloseProductModal();
+  }, [newProductDraft, productDrafts, editingProductIndex, updateSelectedLead, handleCloseProductModal]);
+
+  const handleDeleteProduct = useCallback((index: number) => {
+    const nextProducts = productDrafts.filter((_, i) => i !== index);
+    setProductDrafts(nextProducts);
+    void updateSelectedLead({
+      productDetails: nextProducts,
+      products: nextProducts.map((entry) => entry.label),
+    }, "Produkt entfernt");
+  }, [productDrafts, updateSelectedLead]);
+
+  const handleOpenOfferModal = useCallback((index?: number) => {
+    if (index !== undefined) {
+      setEditingOfferIndex(index);
+      const offer = offerDrafts[index];
+      setNewOfferDraft({
+        category: offer.category || "",
+        label: offer.label || "",
+        premium: offer.premium || "",
+        paymentMethod: offer.paymentMethod || "monatlich",
+        valuationSum: offer.valuationSum || "",
+        expectedUnits: offer.expectedUnits?.toString() || "",
+        expectedCommissionEUR: offer.expectedCommissionEUR?.toString() || "",
+        startDate: offer.startDate || "",
+        endDate: offer.endDate || "",
+        status: offer.status,
+      });
+    } else {
+      setEditingOfferIndex(null);
+      setNewOfferDraft({
+        category: "", label: "", premium: "", paymentMethod: "monatlich", valuationSum: "",
+        expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "", status: "open",
+      });
+    }
+    setShowOfferModal(true);
+  }, [offerDrafts]);
+
+  const handleCloseOfferModal = useCallback(() => {
+    setShowOfferModal(false);
+    setEditingOfferIndex(null);
+    setNewOfferDraft({
+      category: "", label: "", premium: "", paymentMethod: "monatlich", valuationSum: "",
+      expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "", status: "open",
+    });
+  }, []);
+
+  const handleSaveOfferModal = useCallback(() => {
+    const category = newOfferDraft.category.trim();
+    const label = newOfferDraft.label.trim();
+    if (!category || !label) {
+      setNotice("✗ Produktkategorie und Produktname sind erforderlich.");
+      return;
+    }
+
+    const offer: LeadOfferDetail = {
+      id: `offer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      category,
+      label,
+      premium: newOfferDraft.premium.trim() || undefined,
+      paymentMethod: newOfferDraft.paymentMethod,
+      valuationSum: newOfferDraft.valuationSum.trim() || undefined,
+      expectedUnits: newOfferDraft.expectedUnits === "" ? undefined : Number(newOfferDraft.expectedUnits),
+      expectedCommissionEUR: newOfferDraft.expectedCommissionEUR === "" ? undefined : Number(newOfferDraft.expectedCommissionEUR),
+      startDate: newOfferDraft.startDate || undefined,
+      endDate: newOfferDraft.endDate || undefined,
+      status: newOfferDraft.status,
+      createdAt: new Date().toISOString(),
+    };
+
+    let nextOffers: LeadOfferDetail[];
+    if (editingOfferIndex !== null) {
+      nextOffers = offerDrafts.map((item, idx) => idx === editingOfferIndex ? offer : item);
+    } else {
+      nextOffers = [...offerDrafts, offer];
+    }
+
+    const validationError = validateLeadOffers(nextOffers);
+    if (validationError) {
+      setNotice(`✗ ${validationError}`);
+      return;
+    }
+
+    setOfferDrafts(nextOffers);
+    void updateSelectedLead({ offers: nextOffers }, editingOfferIndex !== null ? "Angebot bearbeitet" : "Angebot hinzugefügt");
+    handleCloseOfferModal();
+  }, [newOfferDraft, offerDrafts, editingOfferIndex, updateSelectedLead, handleCloseOfferModal]);
+
+  const handleDeleteOffer = useCallback((index: number) => {
+    const nextOffers = offerDrafts.filter((_, i) => i !== index);
+    setOfferDrafts(nextOffers);
+    void updateSelectedLead({ offers: nextOffers }, "Angebot entfernt");
+  }, [offerDrafts, updateSelectedLead]);
 
   const handleConvertProspect = useCallback(async (lead: Lead) => {
     setBusy(true);
@@ -2738,95 +2905,148 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
 
               <div className="detail-section" hidden={detailTab !== "products"}>
                 <section className="crm-related-data">
-                  <h4>Bestehende Produkte</h4>
-                  <p className="subtle">Hier stehen bereits laufende oder abgeschlossene Verträge. Der Gesamtbeitrag wird auf ein Jahr hochgerechnet.</p>
-                  {productDrafts.length === 0 ? <p className="subtle">Noch keine Produkte hinterlegt.</p> : null}
-                  {productDrafts.map((product, index) => {
-                    const annualContribution = calculateAnnualContribution(product.premium, product.paymentMethod);
-                    return (
-                      <div className="add-customer-grid top-gap" key={product.id}>
-                        <label>Produktkategorie<input className="input" value={product.category} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))} /></label>
-                        <label>Produktname<input className="input" value={product.label} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} /></label>
-                        <label>Vertragsnummer<input className="input" value={product.contractNumber || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, contractNumber: event.target.value } : item))} /></label>
-                        <label>Beitrag (€)<input className="input" inputMode="decimal" value={product.premium || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, premium: event.target.value } : item))} /></label>
-                        <label>Zahlungsweise<select className="input" value={product.paymentMethod || "monatlich"} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, paymentMethod: event.target.value } : item))}>
-                          {!PAYMENT_FREQUENCIES.some((frequency) => frequency.value === product.paymentMethod) && product.paymentMethod ? <option value={product.paymentMethod}>{product.paymentMethod}</option> : null}
-                          {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
-                        </select></label>
-                        <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(annualContribution)}</div>
-                        <label>Beginn<input className="input" type="date" value={product.startDate || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, startDate: event.target.value || undefined } : item))} /></label>
-                        <label>Ablauf<input className="input" type="date" value={product.endDate || ""} onChange={(event) => setProductDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, endDate: event.target.value || undefined } : item))} /></label>
-                        <button className="btn-small danger" onClick={() => setProductDrafts((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Entfernen</button>
-                      </div>
-                    );
-                  })}
-                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveProducts}>Produkte speichern</button></div>
-                  <h4 className="top-gap">Produkt hinzufügen</h4>
-                  <div className="add-customer-grid">
-                    <label>Produktkategorie *<input className="input" value={newProductDraft.category} onChange={(event) => setNewProductDraft((current) => ({ ...current, category: event.target.value }))} /></label>
-                    <label>Produktname *<input className="input" value={newProductDraft.label} onChange={(event) => setNewProductDraft((current) => ({ ...current, label: event.target.value }))} /></label>
-                    <label>Vertragsnummer<input className="input" value={newProductDraft.contractNumber} onChange={(event) => setNewProductDraft((current) => ({ ...current, contractNumber: event.target.value }))} /></label>
-                    <label>Beitrag (€) *<input className="input" inputMode="decimal" value={newProductDraft.premium} onChange={(event) => setNewProductDraft((current) => ({ ...current, premium: event.target.value }))} /></label>
-                    <label>Zahlungsweise *<select className="input" value={newProductDraft.paymentMethod} onChange={(event) => setNewProductDraft((current) => ({ ...current, paymentMethod: event.target.value }))}>
-                      {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
-                    </select></label>
-                    <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(calculateAnnualContribution(newProductDraft.premium, newProductDraft.paymentMethod))}</div>
-                    <label>Beginn<input className="input" type="date" value={newProductDraft.startDate} onChange={(event) => setNewProductDraft((current) => ({ ...current, startDate: event.target.value }))} /></label>
-                    <label>Ablauf<input className="input" type="date" value={newProductDraft.endDate} onChange={(event) => setNewProductDraft((current) => ({ ...current, endDate: event.target.value }))} /></label>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+                    <div>
+                      <h4>Bestehende Produkte</h4>
+                      <p className="subtle">Hier stehen bereits laufende oder abgeschlossene Verträge. Der Gesamtbeitrag wird auf ein Jahr hochgerechnet.</p>
+                    </div>
+                    <button className="btn" onClick={() => handleOpenProductModal()}>+Produkt hinzufügen</button>
                   </div>
-                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleAddProduct}>Produkt hinzufügen</button></div>
+                  {productDrafts.length === 0 ? (
+                    <p className="subtle">Noch keine Produkte hinterlegt.</p>
+                  ) : (
+                    <div style={{ overflowX: "auto", marginBottom: "1.5rem" }}>
+                      <table className="contacts-table" style={{ width: "100%", minWidth: "800px" }}>
+                        <thead>
+                          <tr>
+                            <th>Kategorie</th>
+                            <th>Produktname</th>
+                            <th>Vertragsnummer</th>
+                            <th>Beitrag (€)</th>
+                            <th>Zahlungsweise</th>
+                            <th>Jahresbeitrag</th>
+                            <th>Beginn</th>
+                            <th>Ablauf</th>
+                            <th style={{ width: "80px", textAlign: "center" }}>Aktionen</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {productDrafts.map((product, index) => {
+                            const annualContribution = calculateAnnualContribution(product.premium, product.paymentMethod);
+                            return (
+                              <tr key={product.id}>
+                                <td>{product.category}</td>
+                                <td><strong>{product.label}</strong></td>
+                                <td>{product.contractNumber || "–"}</td>
+                                <td>{formatCurrencyEUR(parseEuroAmount(product.premium) || 0)}</td>
+                                <td>{PAYMENT_FREQUENCIES.find((f) => f.value === product.paymentMethod)?.label || product.paymentMethod}</td>
+                                <td>{formatCurrencyEUR(annualContribution)}</td>
+                                <td>{product.startDate ? new Date(product.startDate).toLocaleDateString("de-DE") : "–"}</td>
+                                <td>{product.endDate ? new Date(product.endDate).toLocaleDateString("de-DE") : "–"}</td>
+                                <td style={{ textAlign: "center" }}>
+                                  <button
+                                    className="btn-small ghost"
+                                    onClick={() => handleOpenProductModal(index)}
+                                    title="Bearbeiten"
+                                    style={{ marginRight: "0.5rem" }}
+                                  >
+                                    ✎
+                                  </button>
+                                  <button
+                                    className="btn-small ghost danger"
+                                    onClick={() => handleDeleteProduct(index)}
+                                    title="Löschen"
+                                  >
+                                    ⊘
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveProducts}>Produkte speichern</button></div>
                 </section>
 
                 <section className="crm-related-data top-gap">
-                  <h4>Angebote</h4>
-                  <p className="subtle">Wird ein Angebot als policiert markiert, wird daraus automatisch ein bestehendes Produkt. Das Angebot bleibt hier als Verlauf erhalten.</p>
-                  {offerDrafts.length === 0 ? <p className="subtle">Noch keine Angebote hinterlegt.</p> : null}
-                  {offerDrafts.map((offer, index) => {
-                    const locked = Boolean(offer.convertedProductId);
-                    const hasValuationSum = offer.category.toLocaleLowerCase().includes("vorsorge");
-                    const annualContribution = calculateAnnualContribution(offer.premium, offer.paymentMethod);
-                    return (
-                      <div className="add-customer-grid top-gap" key={offer.id}>
-                        <label>Produktkategorie<input className="input" disabled={locked} value={offer.category} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))} /></label>
-                        <label>Produktname<input className="input" disabled={locked} value={offer.label} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} /></label>
-                        <label>Beitrag (€)<input className="input" inputMode="decimal" disabled={locked} value={offer.premium || ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, premium: event.target.value || undefined } : item))} /></label>
-                        <label>Zahlungsweise<select className="input" disabled={locked} value={offer.paymentMethod || "monatlich"} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, paymentMethod: event.target.value } : item))}>
-                          {!PAYMENT_FREQUENCIES.some((frequency) => frequency.value === offer.paymentMethod) && offer.paymentMethod ? <option value={offer.paymentMethod}>{offer.paymentMethod}</option> : null}
-                          {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
-                        </select></label>
-                        <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(annualContribution)}</div>
-                        {hasValuationSum ? <label>Wertungssumme (€) *<input className="input" inputMode="decimal" disabled={locked} value={offer.valuationSum || ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, valuationSum: event.target.value || undefined } : item))} /></label> : null}
-                        <label>Erwartete Einheiten<input className="input" type="number" min="0" step="1" disabled={locked} value={offer.expectedUnits ?? ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, expectedUnits: event.target.value === "" ? undefined : Number(event.target.value) } : item))} /></label>
-                        <label>Erwartete Provision (€)<input className="input" type="number" min="0" step="0.01" disabled={locked} value={offer.expectedCommissionEUR ?? ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, expectedCommissionEUR: event.target.value === "" ? undefined : Number(event.target.value) } : item))} /></label>
-                        <label>Beginn<input className="input" type="date" disabled={locked} value={offer.startDate || ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, startDate: event.target.value || undefined } : item))} /></label>
-                        <label>Ablauf<input className="input" type="date" disabled={locked} value={offer.endDate || ""} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, endDate: event.target.value || undefined } : item))} /></label>
-                        <label>Angebotsstatus<select className="input" disabled={locked} value={offer.status} onChange={(event) => setOfferDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, status: event.target.value as LeadOfferDetail["status"] } : item))}>
-                          <option value="open">Offen</option><option value="accepted">Angenommen</option>{offer.status === "accepted" || offer.status === "policied" ? <option value="policied">Policiert</option> : null}<option value="rejected">Abgelehnt</option>
-                        </select></label>
-                        {locked ? <p className="subtle">Policiert und als Produkt übernommen. Das Angebot bleibt als Verlauf erhalten.</p> : <button className="btn-small danger" onClick={() => setOfferDrafts((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Entfernen</button>}
-                      </div>
-                    );
-                  })}
-                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveOffers}>Angebote speichern</button></div>
-                  <h4 className="top-gap">Angebot hinzufügen</h4>
-                  <div className="add-customer-grid">
-                    <label>Produktkategorie *<input className="input" value={newOfferDraft.category} onChange={(event) => setNewOfferDraft((current) => ({ ...current, category: event.target.value }))} /></label>
-                    <label>Produktname *<input className="input" value={newOfferDraft.label} onChange={(event) => setNewOfferDraft((current) => ({ ...current, label: event.target.value }))} /></label>
-                    <label>Beitrag (€)<input className="input" inputMode="decimal" value={newOfferDraft.premium} onChange={(event) => setNewOfferDraft((current) => ({ ...current, premium: event.target.value }))} /></label>
-                    <label>Zahlungsweise<select className="input" value={newOfferDraft.paymentMethod} onChange={(event) => setNewOfferDraft((current) => ({ ...current, paymentMethod: event.target.value }))}>
-                      {PAYMENT_FREQUENCIES.map((frequency) => <option key={frequency.value} value={frequency.value}>{frequency.label}</option>)}
-                    </select></label>
-                    <div className="subtle"><strong>Gesamtbeitrag / Jahr</strong><br />{formatCurrencyEUR(calculateAnnualContribution(newOfferDraft.premium, newOfferDraft.paymentMethod))}</div>
-                    {newOfferDraft.category.toLocaleLowerCase().includes("vorsorge") ? <label>Wertungssumme (€) *<input className="input" inputMode="decimal" value={newOfferDraft.valuationSum} onChange={(event) => setNewOfferDraft((current) => ({ ...current, valuationSum: event.target.value }))} /></label> : null}
-                    <label>Erwartete Einheiten<input className="input" type="number" min="0" step="1" value={newOfferDraft.expectedUnits} onChange={(event) => setNewOfferDraft((current) => ({ ...current, expectedUnits: event.target.value }))} /></label>
-                    <label>Erwartete Provision (€)<input className="input" type="number" min="0" step="0.01" value={newOfferDraft.expectedCommissionEUR} onChange={(event) => setNewOfferDraft((current) => ({ ...current, expectedCommissionEUR: event.target.value }))} /></label>
-                    <label>Beginn<input className="input" type="date" value={newOfferDraft.startDate} onChange={(event) => setNewOfferDraft((current) => ({ ...current, startDate: event.target.value }))} /></label>
-                    <label>Ablauf<input className="input" type="date" value={newOfferDraft.endDate} onChange={(event) => setNewOfferDraft((current) => ({ ...current, endDate: event.target.value }))} /></label>
-                    <label>Angebotsstatus<select className="input" value={newOfferDraft.status} onChange={(event) => setNewOfferDraft((current) => ({ ...current, status: event.target.value as "open" | "accepted" | "rejected" }))}>
-                      <option value="open">Offen</option><option value="accepted">Angenommen</option><option value="rejected">Abgelehnt</option>
-                    </select></label>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+                    <div>
+                      <h4>Angebote</h4>
+                      <p className="subtle">Wird ein Angebot als policiert markiert, wird daraus automatisch ein bestehendes Produkt. Das Angebot bleibt hier als Verlauf erhalten.</p>
+                    </div>
+                    <button className="btn" onClick={() => handleOpenOfferModal()}>+Angebot hinzufügen</button>
                   </div>
-                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleAddOffer}>Angebot hinzufügen</button></div>
+                  {offerDrafts.length === 0 ? (
+                    <p className="subtle">Noch keine Angebote hinterlegt.</p>
+                  ) : (
+                    <div style={{ overflowX: "auto", marginBottom: "1.5rem" }}>
+                      <table className="contacts-table" style={{ width: "100%", minWidth: "900px" }}>
+                        <thead>
+                          <tr>
+                            <th>Kategorie</th>
+                            <th>Produktname</th>
+                            <th>Beitrag (€)</th>
+                            <th>Zahlungsweise</th>
+                            <th>Jahresbeitrag</th>
+                            <th>Provision</th>
+                            <th>Status</th>
+                            <th>Beginn</th>
+                            <th>Ablauf</th>
+                            <th style={{ width: "80px", textAlign: "center" }}>Aktionen</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {offerDrafts.map((offer, index) => {
+                            const locked = Boolean(offer.convertedProductId);
+                            const annualContribution = calculateAnnualContribution(offer.premium, offer.paymentMethod);
+                            const statusLabels: Record<LeadOfferDetail["status"], string> = {
+                              "open": "Offen",
+                              "accepted": "Angenommen",
+                              "policied": "Policiert",
+                              "rejected": "Abgelehnt",
+                            };
+                            return (
+                              <tr key={offer.id} style={{ opacity: locked ? 0.6 : 1 }}>
+                                <td>{offer.category}</td>
+                                <td><strong>{offer.label}</strong></td>
+                                <td>{offer.premium ? formatCurrencyEUR(parseEuroAmount(offer.premium) || 0) : "–"}</td>
+                                <td>{PAYMENT_FREQUENCIES.find((f) => f.value === offer.paymentMethod)?.label || offer.paymentMethod}</td>
+                                <td>{offer.premium ? formatCurrencyEUR(annualContribution) : "–"}</td>
+                                <td>{offer.expectedCommissionEUR ? formatCurrencyEUR(offer.expectedCommissionEUR) : "–"}</td>
+                                <td><strong>{statusLabels[offer.status]}</strong></td>
+                                <td>{offer.startDate ? new Date(offer.startDate).toLocaleDateString("de-DE") : "–"}</td>
+                                <td>{offer.endDate ? new Date(offer.endDate).toLocaleDateString("de-DE") : "–"}</td>
+                                <td style={{ textAlign: "center" }}>
+                                  {!locked && (
+                                    <>
+                                      <button
+                                        className="btn-small ghost"
+                                        onClick={() => handleOpenOfferModal(index)}
+                                        title="Bearbeiten"
+                                        style={{ marginRight: "0.5rem" }}
+                                      >
+                                        ✎
+                                      </button>
+                                      <button
+                                        className="btn-small ghost danger"
+                                        onClick={() => handleDeleteOffer(index)}
+                                        title="Löschen"
+                                      >
+                                        ⊘
+                                      </button>
+                                    </>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveOffers}>Angebote speichern</button></div>
                 </section>
               </div>
 
@@ -3538,6 +3758,236 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           </form>
         </div>
       ) : null}
+
+      {showProductModal && (
+        <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) handleCloseProductModal(); }}>
+          <div className="modal">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
+              <h3 style={{ margin: 0 }}>{editingProductIndex !== null ? "Produkt bearbeiten" : "Neues Produkt"}</h3>
+              <button className="btn-small ghost" onClick={handleCloseProductModal} style={{ fontSize: "1.5rem", lineHeight: 1, padding: "0.25rem 0.5rem" }}>✕</button>
+            </div>
+            <div className="add-customer-grid" style={{ gridTemplateColumns: "1fr", gap: "1rem" }}>
+              <label>
+                Produktkategorie *
+                <input
+                  className="input"
+                  value={newProductDraft.category}
+                  onChange={(event) => setNewProductDraft((current) => ({ ...current, category: event.target.value }))}
+                  placeholder="z.B. Betriebliche Krankenversicherung"
+                />
+              </label>
+              <label>
+                Produktname *
+                <input
+                  className="input"
+                  value={newProductDraft.label}
+                  onChange={(event) => setNewProductDraft((current) => ({ ...current, label: event.target.value }))}
+                  placeholder="z.B. Premium Versicherungspaket"
+                />
+              </label>
+              <label>
+                Vertragsnummer
+                <input
+                  className="input"
+                  value={newProductDraft.contractNumber}
+                  onChange={(event) => setNewProductDraft((current) => ({ ...current, contractNumber: event.target.value }))}
+                  placeholder="z.B. 12345-67890"
+                />
+              </label>
+              <label>
+                Beitrag (€) *
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  value={newProductDraft.premium}
+                  onChange={(event) => setNewProductDraft((current) => ({ ...current, premium: event.target.value }))}
+                  placeholder="z.B. 125,50"
+                />
+              </label>
+              <label>
+                Zahlungsweise *
+                <select
+                  className="input"
+                  value={newProductDraft.paymentMethod}
+                  onChange={(event) => setNewProductDraft((current) => ({ ...current, paymentMethod: event.target.value }))}
+                >
+                  {PAYMENT_FREQUENCIES.map((frequency) => (
+                    <option key={frequency.value} value={frequency.value}>
+                      {frequency.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="subtle">
+                <strong>Gesamtbeitrag / Jahr</strong>
+                <br />
+                {formatCurrencyEUR(calculateAnnualContribution(newProductDraft.premium, newProductDraft.paymentMethod))}
+              </div>
+              <label>
+                Vertragsbeginn
+                <input
+                  className="input"
+                  type="date"
+                  value={newProductDraft.startDate}
+                  onChange={(event) => setNewProductDraft((current) => ({ ...current, startDate: event.target.value }))}
+                />
+              </label>
+              <label>
+                Vertragsende
+                <input
+                  className="input"
+                  type="date"
+                  value={newProductDraft.endDate}
+                  onChange={(event) => setNewProductDraft((current) => ({ ...current, endDate: event.target.value }))}
+                />
+              </label>
+            </div>
+            <div className="detail-actions-row" style={{ marginTop: "1.5rem", justifyContent: "flex-end", gap: "0.75rem" }}>
+              <button className="btn ghost" onClick={handleCloseProductModal}>Abbrechen</button>
+              <button className="btn" disabled={busy} onClick={handleSaveProductModal}>
+                {editingProductIndex !== null ? "Änderungen speichern" : "Produkt hinzufügen"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showOfferModal && (
+        <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) handleCloseOfferModal(); }}>
+          <div className="modal">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
+              <h3 style={{ margin: 0 }}>{editingOfferIndex !== null ? "Angebot bearbeiten" : "Neues Angebot"}</h3>
+              <button className="btn-small ghost" onClick={handleCloseOfferModal} style={{ fontSize: "1.5rem", lineHeight: 1, padding: "0.25rem 0.5rem" }}>✕</button>
+            </div>
+            <div className="add-customer-grid" style={{ gridTemplateColumns: "1fr", gap: "1rem" }}>
+              <label>
+                Produktkategorie *
+                <input
+                  className="input"
+                  value={newOfferDraft.category}
+                  onChange={(event) => setNewOfferDraft((current) => ({ ...current, category: event.target.value }))}
+                  placeholder="z.B. Betriebliche Krankenversicherung"
+                />
+              </label>
+              <label>
+                Produktname *
+                <input
+                  className="input"
+                  value={newOfferDraft.label}
+                  onChange={(event) => setNewOfferDraft((current) => ({ ...current, label: event.target.value }))}
+                  placeholder="z.B. Premium Versicherungspaket"
+                />
+              </label>
+              <label>
+                Beitrag (€)
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  value={newOfferDraft.premium}
+                  onChange={(event) => setNewOfferDraft((current) => ({ ...current, premium: event.target.value }))}
+                  placeholder="z.B. 125,50"
+                />
+              </label>
+              <label>
+                Zahlungsweise
+                <select
+                  className="input"
+                  value={newOfferDraft.paymentMethod}
+                  onChange={(event) => setNewOfferDraft((current) => ({ ...current, paymentMethod: event.target.value }))}
+                >
+                  {PAYMENT_FREQUENCIES.map((frequency) => (
+                    <option key={frequency.value} value={frequency.value}>
+                      {frequency.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {newOfferDraft.premium && (
+                <div className="subtle">
+                  <strong>Gesamtbeitrag / Jahr</strong>
+                  <br />
+                  {formatCurrencyEUR(calculateAnnualContribution(newOfferDraft.premium, newOfferDraft.paymentMethod))}
+                </div>
+              )}
+              {newOfferDraft.category.toLocaleLowerCase().includes("vorsorge") && (
+                <label>
+                  Wertungssumme (€) *
+                  <input
+                    className="input"
+                    inputMode="decimal"
+                    value={newOfferDraft.valuationSum}
+                    onChange={(event) => setNewOfferDraft((current) => ({ ...current, valuationSum: event.target.value }))}
+                    placeholder="z.B. 50000"
+                  />
+                </label>
+              )}
+              <label>
+                Erwartete Einheiten
+                <input
+                  className="input"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={newOfferDraft.expectedUnits}
+                  onChange={(event) => setNewOfferDraft((current) => ({ ...current, expectedUnits: event.target.value }))}
+                  placeholder="z.B. 5"
+                />
+              </label>
+              <label>
+                Erwartete Provision (€)
+                <input
+                  className="input"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={newOfferDraft.expectedCommissionEUR}
+                  onChange={(event) => setNewOfferDraft((current) => ({ ...current, expectedCommissionEUR: event.target.value }))}
+                  placeholder="z.B. 500,00"
+                />
+              </label>
+              <label>
+                Angebotsbeginn
+                <input
+                  className="input"
+                  type="date"
+                  value={newOfferDraft.startDate}
+                  onChange={(event) => setNewOfferDraft((current) => ({ ...current, startDate: event.target.value }))}
+                />
+              </label>
+              <label>
+                Angebotsende
+                <input
+                  className="input"
+                  type="date"
+                  value={newOfferDraft.endDate}
+                  onChange={(event) => setNewOfferDraft((current) => ({ ...current, endDate: event.target.value }))}
+                />
+              </label>
+              <label>
+                Angebotsstatus
+                <select
+                  className="input"
+                  value={newOfferDraft.status}
+                  onChange={(event) =>
+                    setNewOfferDraft((current) => ({ ...current, status: event.target.value as "open" | "accepted" | "policied" | "rejected" }))
+                  }
+                >
+                  <option value="open">Offen</option>
+                  <option value="accepted">Angenommen</option>
+                  <option value="policied">Policiert</option>
+                  <option value="rejected">Abgelehnt</option>
+                </select>
+              </label>
+            </div>
+            <div className="detail-actions-row" style={{ marginTop: "1.5rem", justifyContent: "flex-end", gap: "0.75rem" }}>
+              <button className="btn ghost" onClick={handleCloseOfferModal}>Abbrechen</button>
+              <button className="btn" disabled={busy} onClick={handleSaveOfferModal}>
+                {editingOfferIndex !== null ? "Änderungen speichern" : "Angebot hinzufügen"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <style jsx global>{`
         .gloria-crm .contact-sort-button { display: inline-flex; align-items: center; gap: 0.4rem; border: 0; padding: 0.3rem 0; background: transparent; color: inherit; font: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; text-align: left; }
@@ -4780,6 +5230,111 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           .gloria-crm .search-input { min-width: 0; width: 100%; }
           .gloria-crm .enrichment-dialog { max-height: 92vh; padding: 1rem; }
           .gloria-crm .firm-list-progress { grid-template-columns: minmax(0,1fr); }
+        }
+
+        /* Modal Styles */
+        .gloria-crm .modal-overlay {
+          position: fixed;
+          inset: 0;
+          background: rgba(10, 20, 40, 0.55);
+          backdrop-filter: blur(3px);
+          z-index: 100;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 20px;
+        }
+
+        .gloria-crm .modal {
+          background: #ffffff;
+          border-radius: 18px;
+          border: 1px solid rgba(32, 57, 93, 0.17);
+          box-shadow: 0 24px 64px rgba(10, 20, 50, 0.25);
+          padding: 28px;
+          width: min(640px, 100%);
+          max-height: 88vh;
+          overflow-y: auto;
+          position: relative;
+        }
+
+        .gloria-crm .modal h3 {
+          font-size: 1.5rem;
+          font-weight: 600;
+          color: #1a2744;
+        }
+
+        .gloria-crm .modal label {
+          display: flex;
+          flex-direction: column;
+          gap: 0.4rem;
+          font-weight: 500;
+          color: #2d3e54;
+          font-size: 0.95rem;
+        }
+
+        .gloria-crm .modal .input {
+          padding: 0.75rem;
+          border: 1px solid #cbd9e8;
+          border-radius: 6px;
+          font-size: 0.95rem;
+          background: white;
+          color: #1a2744;
+        }
+
+        .gloria-crm .modal .input:focus {
+          outline: none;
+          border-color: #155e9b;
+          box-shadow: 0 0 0 3px rgba(21, 94, 155, 0.1);
+        }
+
+        /* Table Styles for Products and Offers */
+        .gloria-crm .contacts-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 0.95rem;
+        }
+
+        .gloria-crm .contacts-table thead {
+          background: #f3f7fc;
+          border-top: 1px solid #cbd9e8;
+          border-bottom: 2px solid #cbd9e8;
+        }
+
+        .gloria-crm .contacts-table th {
+          padding: 0.75rem;
+          text-align: left;
+          font-weight: 600;
+          color: #2d3e54;
+          white-space: nowrap;
+        }
+
+        .gloria-crm .contacts-table td {
+          padding: 0.75rem;
+          border-bottom: 1px solid #e5e9f0;
+          color: #1a2744;
+        }
+
+        .gloria-crm .contacts-table tbody tr:hover {
+          background: #f9fafb;
+        }
+
+        .gloria-crm .contacts-table tbody tr:last-child td {
+          border-bottom: none;
+        }
+
+        @media (max-width: 1024px) {
+          .gloria-crm .contacts-table {
+            font-size: 0.85rem;
+          }
+
+          .gloria-crm .contacts-table th,
+          .gloria-crm .contacts-table td {
+            padding: 0.5rem 0.3rem;
+          }
+
+          .gloria-crm .modal {
+            padding: 20px;
+          }
         }
       `}</style>
     </div>
