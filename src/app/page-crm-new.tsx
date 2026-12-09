@@ -4747,6 +4747,8 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         .gloria-crm .firm-list-progress { display: grid; grid-template-columns: minmax(160px,1fr) auto; align-items: center; gap: 0.65rem; margin-top: 0.8rem; color: #60748a; font-size: 0.73rem; }
         .gloria-crm .firm-list-progress .campaign-progress { margin: 0; }
         .gloria-crm .detail-actions-row { gap: 0.75rem; }
+        .gloria-crm .btn.ghost { background: transparent; color: #2867a2; border: 1px solid #c5d4e3; }
+        .gloria-crm .btn.ghost:hover { background: #f7f9fc; border-color: #9db8d3; }
         @media (max-width: 1200px) {
           .gloria-crm .calendar-layout { grid-template-columns: minmax(0,1fr); }
           .gloria-crm .calendar-detail { display: block; }
