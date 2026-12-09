@@ -3257,7 +3257,7 @@ export default function HomePage() {
                       <h2>Kampagnenthemen & Gesprächsleitfäden</h2>
                   <div className="row">
                     <select value={detailTopic} onChange={(event) => selectPlaybookTopic(event.target.value as Topic)}>
-                      {playbookTopicGroups.map((group) => (
+                      {campaignEditorTopicGroups.map((group) => (
                         <optgroup key={group.label} label={group.label}>
                           {group.topics.map((topic) => (
                             <option key={topic} value={topic}>{topic}</option>
