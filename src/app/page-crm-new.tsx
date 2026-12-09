@@ -2898,7 +2898,6 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
               const contentType = /^[\w.+-]+\/[\w.+-]+$/.test(rawType) ? rawType : "application/octet-stream";
               const fileName = formatCrmFieldValue(document.filename || document.name || `Dokument ${index + 1}`);
               return <article className="crm-related-card" key={`document-${index}`}>
-              return <article className="crm-related-card" key={`document-${index}`}>
                 <strong>{fileName}</strong>
                 <span>{formatCrmFieldValue(document.content_type)}</span>
                 {content ? <a href={`data:${contentType};base64,${content}`} target="_blank" rel="noreferrer">Datei öffnen</a> : <span>Kein Dateiinhalt übertragen</span>}
