@@ -1,10 +1,10 @@
 "use client";
 
 import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, getCallWorkspaceData, type CrmCalendarEntry } from "@/lib/crm-helpers";
+import GloriaAppShell, { type GloriaAppView } from "@/components/GloriaAppShell";
 import GloriaCalendar from "@/components/GloriaCalendar";
 
 import CRMDashboard from "./page-crm-new";
-import Image from "next/image";
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { DashboardData, LearningResponse, TopicPolicyConfig, Topic } from "@/lib/types";
 import { isSharedCampaignTopic, shouldGenerateAppointmentPdf, TOPICS } from "@/lib/types";
@@ -1132,10 +1132,25 @@ export default function HomePage() {
   const [saveStatus, setSaveStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   void settingsOpen; void setSettingsOpen;
-  const [activeView, setActiveView] = useState<"overview" | "calls" | "crm" | "calendar" | "settings" | "compliance">("overview");
+  const [activeView, setActiveView] = useState<GloriaAppView>("overview");
   const [campaignLists, setCampaignLists] = useState<CampaignListSummary[]>([]);
   const [runningListIds, setRunningListIds] = useState<string[]>([]);
   const blockedOutboundNumbers = useMemo(() => new Set(["+18446290030"]), []);
+
+  useEffect(() => {
+    const requestedView = new URLSearchParams(window.location.search).get("view");
+    if (requestedView === "overview" || requestedView === "calls" || requestedView === "crm"
+      || requestedView === "calendar" || requestedView === "settings" || requestedView === "compliance") {
+      setActiveView(requestedView);
+    }
+  }, []);
+
+  function navigateMainView(view: GloriaAppView) {
+    setActiveView(view);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("view");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  }
 
   function normalizePhoneNumber(value?: string) {
     return String(value || "").replace(/[\s()-]/g, "").trim();
@@ -2656,103 +2671,33 @@ export default function HomePage() {
   }
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="sidebar-brand">
-          <Image src="/Gloria.png" alt="Gloria" width={38} height={38} className="brand-logo" priority />
-          <div>
-            <div className="brand-title">Gloria</div>
-            <div className="brand-sub">Agentur Duic</div>
-          </div>
-        </div>
-        <nav className="sidebar-nav">
-          <button
-            className={`nav-item ${activeView === "overview" ? "active" : ""}`}
-            onClick={() => setActiveView("overview")}
-          >
-            <span className="nav-icon" aria-hidden>▦</span>
-            <span>Übersicht</span>
-          </button>
-          <button
-            className={`nav-item ${activeView === "calls" ? "active" : ""}`}
-            onClick={() => setActiveView("calls")}
-          >
-            <span className="nav-icon" aria-hidden>☎</span>
-            <span>Anrufe</span>
-          </button>
-          <button
-            className={`nav-item ${activeView === "crm" ? "active" : ""}`}
-            onClick={() => setActiveView("crm")}
-          >
-            <span className="nav-icon" aria-hidden>◫</span>
-            <span>CRM</span>
-          </button>
-          <button
-            className={`nav-item ${activeView === "calendar" ? "active" : ""}`}
-            onClick={() => setActiveView("calendar")}
-          >
-            <span className="nav-icon" aria-hidden>▤</span>
-            <span>Kalender</span>
-          </button>
-        </nav>
-        <div className="sidebar-footer">
-          <button
-            className={`nav-item ${activeView === "settings" ? "active" : ""}`}
-            onClick={() => setActiveView("settings")}
-          >
-            <span className="nav-icon" aria-hidden>⚙</span>
-            <span>Einstellungen</span>
-          </button>
-          <button
-            className={`nav-item ${activeView === "compliance" ? "active" : ""}`}
-            onClick={() => setActiveView("compliance")}
-          >
-            <span className="nav-icon" aria-hidden>§</span>
-            <span>Compliance & Ablauf</span>
-          </button>
-          <a className="nav-item ghost" href="/logout">
-            <span className="nav-icon" aria-hidden>↩</span>
-            <span>Abmelden</span>
-          </a>
-        </div>
-      </aside>
-
-      <main className="main-area">
-        <header className="topbar">
-          <div>
-            <div className="topbar-eyebrow">Agentur Duic Sprockhövel</div>
-            <h1 className="topbar-title">
-              {activeView === "overview" ? "Übersicht" : null}
-              {activeView === "calls" ? "Anrufe" : null}
-              {activeView === "crm" ? "CRM" : null}
-              {activeView === "calendar" ? "Kalender" : null}
-              {activeView === "settings" ? "Einstellungen" : null}
-              {activeView === "compliance" ? "Compliance & Ablauf" : null}
-            </h1>
-            <p className="topbar-note">{loading ? "Lade Daten ..." : notice}</p>
-          </div>
-          <div className="topbar-meta">
-            <span className="status-pill">
-              <span className={`status-dot ${data.reportStorageMode === "postgres" ? "ok" : "warn"}`} />
-              Reports: {data.reportStorageMode === "postgres" ? "PostgreSQL" : "Datei"}
-            </span>
-            <span className="status-pill">
-              <span className={`status-dot ${data.topicPoliciesStorageMode === "postgres" ? "ok" : "warn"}`} />
-              Kampagnendaten: {data.topicPoliciesStorageMode === "postgres" ? "PostgreSQL" : "Datei"}
-            </span>
-            {currentUser ? (
-              <span className="user-chip">
-                <span className="user-avatar">{(currentUser.username || "?").slice(0, 1).toUpperCase()}</span>
-                <span>
-                  <strong>{currentUser.username}</strong>
-                  <small>{currentUser.role === "master" ? "Master" : "Nutzer"}</small>
-                </span>
-              </span>
-            ) : null}
-          </div>
-        </header>
-
-        <div className="view-content">
+    <GloriaAppShell
+      activeView={activeView}
+      title={{
+        overview: "Übersicht",
+        calls: "Anrufe",
+        crm: "CRM",
+        calendar: "Kalender",
+        settings: "Einstellungen",
+        compliance: "Compliance & Ablauf",
+      }[activeView]}
+      note={notice}
+      loading={loading}
+      user={currentUser || undefined}
+      headerMeta={(
+        <>
+          <span className="status-pill">
+            <span className={`status-dot ${data.reportStorageMode === "postgres" ? "ok" : "warn"}`} />
+            Reports: {data.reportStorageMode === "postgres" ? "PostgreSQL" : "Datei"}
+          </span>
+          <span className="status-pill">
+            <span className={`status-dot ${data.topicPoliciesStorageMode === "postgres" ? "ok" : "warn"}`} />
+            Kampagnendaten: {data.topicPoliciesStorageMode === "postgres" ? "PostgreSQL" : "Datei"}
+          </span>
+        </>
+      )}
+      onNavigate={navigateMainView}
+    >
 
       {activeView === "overview" ? (
       <>
@@ -2840,6 +2785,21 @@ export default function HomePage() {
         </article>
       </section>
 
+      <section className="dashboard-quick-links" aria-label="Schnellzugriffe">
+        <button type="button" onClick={() => navigateMainView("crm")}>
+          <strong>Kampagnen & Kontakte</strong>
+          <span>Listen, Interessenten und Kunden verwalten</span>
+        </button>
+        <button type="button" onClick={() => navigateMainView("calls")}>
+          <strong>Anruf starten</strong>
+          <span>Einen manuellen Einzelanruf vorbereiten</span>
+        </button>
+        <button type="button" onClick={() => navigateMainView("calendar")}>
+          <strong>Termine & Wiedervorlagen</strong>
+          <span>Kalender und anstehende Aufgaben öffnen</span>
+        </button>
+      </section>
+
       <CollapsiblePanel title="Kennzahlen" defaultOpen>
         <section className="stats-grid">
           {overviewMetricCards.map((metric) => (
@@ -2850,11 +2810,6 @@ export default function HomePage() {
 
       <CollapsiblePanel title="Reporting & Conversion" defaultOpen={false}>
         <div className="stack" style={{ gap: "24px" }}>
-          <section className="stats-grid">
-            {overviewMetricCards.map((metric) => (
-              <article className="stat-card" key={metric.label}><span>{metric.label}</span><strong>{metric.value}</strong></article>
-            ))}
-          </section>
         {reportingInsights.total === 0 ? (
           <p className="subtle">Noch keine Reports verfügbar. Sobald Gespräche geführt werden, erscheinen hier Themen-Performance und Ablehnungsgründe.</p>
         ) : (
@@ -4330,9 +4285,6 @@ export default function HomePage() {
       </section>
       ) : null}
 
-        </div>
-      </main>
-
       {selectedLeadForHistory && (() => {
         const latestReport = selectedLeadReports[0];
         const hasAppointment = selectedLeadReports.some((report) => report.outcome === "Termin");
@@ -4649,6 +4601,6 @@ export default function HomePage() {
           </div>
         );
       })()}
-    </div>
+    </GloriaAppShell>
   );
 }

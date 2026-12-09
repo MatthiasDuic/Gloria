@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import GloriaAppShell, { type GloriaAppView } from "@/components/GloriaAppShell";
 import type { CrmSavedView, CrmUiPreferences, DashboardData, Lead, LeadProductDetail, TopicPolicyConfig, Topic } from "@/lib/types";
 import { TOPICS } from "@/lib/types";
 import topicPolicyDefaults from "../../data/topic-policies.json";
@@ -625,6 +626,41 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         company: "", contactName: "",
       }));
     }
+  }
+
+  function navigateGlobalView(view: GloriaAppView) {
+    if (view === "crm") return;
+    window.location.assign(view === "overview" ? "/" : `/?view=${view}`);
+  }
+
+  function withAppShell(content: ReactNode) {
+    if (embedded) return content;
+    const titles: Record<CrmWorkspace, string> = {
+      dashboard: "CRM-Übersicht",
+      campaigns: "Kampagnen",
+      companies: "Firmenkunden",
+      calendar: "Kalender",
+      profile: "Profil & CRM-Verbindung",
+    };
+    const notes: Record<CrmWorkspace, string> = {
+      dashboard: "Tagesüberblick und nächste Aufgaben.",
+      campaigns: "Kampagnenlisten, Interessenten und Follow-ups verwalten.",
+      companies: "Firmenkunden, Ansprechpartner und Kundenakten verwalten.",
+      calendar: "Termine, Wiedervorlagen und Sperrzeiten verwalten.",
+      profile: "CRM-Verbindung und Kontoeinstellungen verwalten.",
+    };
+    return (
+      <GloriaAppShell
+        activeView="crm"
+        title={titles[activeView]}
+        note={notes[activeView]}
+        loading={loading}
+        user={currentUser || undefined}
+        onNavigate={navigateGlobalView}
+      >
+        {content}
+      </GloriaAppShell>
+    );
   }
 
   const loadCrmPreferences = useCallback(async () => {
@@ -3003,42 +3039,17 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   // ========================================================================
 
   if (loading) {
-    return (
-      <div className={`app-container ${embedded ? "embedded" : ""} loading`}>
+    return withAppShell(
+      <div className={`gloria-crm app-container ${embedded ? "embedded" : ""} loading`}>
         <div className="loading-spinner">
           <p>{notice}</p>
         </div>
-      </div>
+      </div>,
     );
   }
 
-  return (
+  const crmWorkspace = (
     <div className={`gloria-crm app-container ${embedded ? "embedded" : ""}`}>
-      {embedded ? (
-        <div className="embedded-hero">
-          <div>
-            <div className="embedded-kicker">Gloria CRM</div>
-            <h2>Kontakte entwickeln. Kunden betreuen.</h2>
-            <p>
-              Kampagnen, Kundenbestand und Kalender in einem Arbeitsbereich.
-            </p>
-          </div>
-          <div className="embedded-meta">
-            <span className="embedded-chip">{companyCustomers.length} Firmenkunden</span>
-            <span className="embedded-chip">{importedLists.length} Anruflisten</span>
-          </div>
-        </div>
-      ) : (
-        <header className="app-header">
-          <div className="header-left">
-            <h1>Gloria CRM</h1>
-          </div>
-          <div className="header-right">
-            <span className="user-name">{currentUser?.realName}</span>
-          </div>
-        </header>
-      )}
-
       <nav className={`app-nav ${embedded ? "embedded" : ""}`} aria-label="CRM-Arbeitsbereiche">
         {([
           ["dashboard", "Dashboard"], ["campaigns", "Kampagnen"], ["companies", "Firmenkunden"],
@@ -4238,7 +4249,8 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           color: #2563eb;
         }
 
-        .gloria-crm.app-container { height: auto; min-height: 100vh; color: #172b43; background: #f3f6fa; }
+        .gloria-crm.app-container { height: auto; min-height: 0; color: #172b43; background: transparent; }
+        .gloria-crm.app-container.loading { min-height: 260px; }
         .gloria-crm h1, .gloria-crm h2, .gloria-crm h3, .gloria-crm h4 { font-family: inherit; }
         .gloria-crm.app-container [hidden] { display: none !important; }
         .gloria-crm.app-container button, .gloria-crm.app-container input, .gloria-crm.app-container select, .gloria-crm.app-container textarea { font: inherit; }
@@ -4449,4 +4461,5 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       `}</style>
     </div>
   );
+  return withAppShell(crmWorkspace);
 }

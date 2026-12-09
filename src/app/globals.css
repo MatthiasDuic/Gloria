@@ -1321,8 +1321,22 @@ td {
 .sidebar-nav {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 16px;
   flex: 1;
+}
+
+.sidebar-nav-group {
+  display: grid;
+  gap: 4px;
+}
+
+.sidebar-nav-label {
+  padding: 0 12px 3px;
+  color: rgba(231, 236, 246, 0.46);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
 }
 
 .sidebar-footer {
@@ -1571,6 +1585,39 @@ td {
   color: var(--text-muted);
 }
 
+.dashboard-quick-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.dashboard-quick-links button {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink-800);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dashboard-quick-links button:hover {
+  border-color: #c5d2e4;
+  background: var(--surface-soft);
+}
+
+.dashboard-quick-links button:focus-visible {
+  outline: 2px solid var(--blue-500);
+  outline-offset: 2px;
+}
+
+.dashboard-quick-links span {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
 /* Refresh panels for cleaner look */
 .panel,
 .mini-panel,
@@ -1629,38 +1676,44 @@ td {
   .sidebar {
     position: relative;
     height: auto;
-    flex-direction: row;
-    align-items: center;
-    overflow-x: auto;
+    flex-direction: column;
+    align-items: stretch;
+    overflow: visible;
     padding: 12px;
   }
   .sidebar-brand {
-    border-bottom: none;
-    margin: 0 12px 0 0;
-    padding: 0 8px 0 0;
-    border-right: 1px solid rgba(255, 255, 255, 0.06);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    margin: 0 0 12px;
+    padding: 0 8px 12px;
+    border-right: none;
   }
   .sidebar-nav {
-    flex-direction: row;
-    flex: 1;
-    gap: 2px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
   }
   .sidebar-footer {
     flex-direction: row;
     border-top: none;
     padding-top: 0;
-    border-left: 1px solid rgba(255, 255, 255, 0.06);
-    padding-left: 12px;
-    margin-left: 12px;
+    border-left: none;
+    padding-left: 0;
+    margin: 8px 0 0;
   }
-  .nav-item span:not(.nav-icon) {
-    display: none;
+  .sidebar-nav-label {
+    padding-left: 12px;
   }
   .topbar {
     padding: 16px 18px;
   }
   .view-content {
     padding: 18px;
+  }
+}
+
+@media (max-width: 520px) {
+  .sidebar-nav {
+    grid-template-columns: 1fr;
   }
 }
 
