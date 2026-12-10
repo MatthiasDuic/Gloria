@@ -5,7 +5,7 @@ import GloriaAppShell, { type GloriaAppView } from "@/components/GloriaAppShell"
 import type { CrmSavedView, CrmUiPreferences, DashboardData, Lead, LeadOfferDetail, LeadProductDetail, TopicPolicyConfig, Topic } from "@/lib/types";
 import { TOPICS } from "@/lib/types";
 import topicPolicyDefaults from "../../data/topic-policies.json";
-import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, calculateAnnualContribution, getCompanyContactPersons, getCallSource, getCallWorkspaceData, getCrmWorkspaceLeads, groupCustomerHistory, HISTORY_CATEGORIES, isCrmFirmListLead, isLeadCustomer, isLegacyLeadOfferProduct, migrateLegacyLeadOffer, parseEuroAmount, PAYMENT_FREQUENCIES, summarizeCustomerProduction, validateLeadOffers, type CampaignContactSelection, type CrmCalendarEntry, type CrmCampaignTab, type CrmWorkspace, type HistoryCategory, type HistoryEntry } from "@/lib/crm-helpers";
+import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, calculateAnnualContribution, getCompanyContactPersons, getCallSource, getCallWorkspaceData, getCrmWorkspaceLeads, groupCustomerHistory, HISTORY_CATEGORIES, isCrmFirmListLead, isLeadCustomer, isLegacyLeadOfferProduct, migrateLegacyLeadOffer, normalizeLeadBirthDate, parseEuroAmount, PAYMENT_FREQUENCIES, summarizeCustomerProduction, validateLeadOffers, type CampaignContactSelection, type CrmCalendarEntry, type CrmCampaignTab, type CrmWorkspace, type HistoryCategory, type HistoryEntry } from "@/lib/crm-helpers";
 import { parseReportTranscriptFallback } from "@/lib/transcript-utils";
 import { saveCalendarCallback } from "@/lib/calendar-view";
 import { MAX_CONCURRENT_OUTBOUND_CALLS } from "@/lib/outbound-call-queue-constants";
@@ -1449,7 +1449,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         phone: payload.lead.phone || "",
         directDial: payload.lead.directDial || "",
         email: payload.lead.email || "",
-        birthDate: payload.lead.birthDate || "",
+        birthDate: normalizeLeadBirthDate(payload.lead.birthDate) || payload.lead.birthDate || "",
         website: payload.lead.website || "",
         industry: payload.lead.industry || "",
         address: payload.lead.address || "",
@@ -2293,7 +2293,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       phone: selectedLead.phone || "",
       directDial: selectedLead.directDial || "",
       email: selectedLead.email || "",
-      birthDate: selectedLead.birthDate || "",
+      birthDate: normalizeLeadBirthDate(selectedLead.birthDate) || selectedLead.birthDate || "",
       website: selectedLead.website || "",
       industry: selectedLead.industry || "",
       address: selectedLead.address || "",
@@ -2942,7 +2942,9 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                         contactName: current.customerKind === "privat" ? event.target.value : current.contactName,
                       } : current)} /></label>
                       {!isPrivateCustomer ? <label>Namen bearbeiten (mit / trennen)<input className="input" placeholder="Mehrere Namen mit / trennen" value={leadDetailsDraft.contactName} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, contactName: event.target.value } : current)} /></label> : null}
-                      {isPrivateCustomer || getCompanyContactPersons(selectedLead).length <= 1 || selectedLead.listId?.startsWith("crm-run-") ? <label>{isPrivateCustomer ? "Geburtsdatum" : "Geburtsdatum des Anrufziels"}<input className="input" type="date" value={leadDetailsDraft.birthDate || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, birthDate: event.target.value } : current)} /></label> : null}
+                      {isPrivateCustomer || getCompanyContactPersons(selectedLead).length <= 1 || selectedLead.listId?.startsWith("crm-run-") ? <label>{isPrivateCustomer ? "Geburtsdatum" : "Geburtsdatum des Anrufziels"}<input className="input" type="date" value={leadDetailsDraft.birthDate || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, birthDate: event.target.value } : current)} />
+                        {leadDetailsDraft.birthDate && !normalizeLeadBirthDate(leadDetailsDraft.birthDate) ? <span className="subtle">Gespeicherter Wert „{leadDetailsDraft.birthDate}“ ist nicht eindeutig. Bitte Geburtsdatum erneut auswählen.</span> : null}
+                      </label> : null}
                       {currentUser?.role === "master" ? <label>Vertriebseinheit<select className="input" value={leadDetailsDraft.customerOwner || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, customerOwner: (event.target.value || undefined) as Lead["customerOwner"] } : current)}>
                         <option value="">Vertriebseinheit</option><option value="Agentur-Duic">Agentur-Duic</option><option value="BarmeniaGothaer">BarmeniaGothaer</option>
                       </select></label> : <label>Vertriebseinheit<input className="input" value="EIGENE" readOnly /></label>}

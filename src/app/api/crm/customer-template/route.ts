@@ -51,7 +51,7 @@ export async function GET(request: Request) {
     ["Kundenname", `Pflichtfeld. ${isCompany ? "Firmenname" : "Vor- und Nachname"} des Kunden.`],
     ["Vertriebseinheit", sessionUser.role === "master" ? "Optional: Agentur-Duic oder BarmeniaGothaer." : "Optional: EIGENE. Kunden werden dem eigenen Benutzer zugeordnet."],
     ["Weitere Telefonnummern", "Mehrere Telefonnummern können durch Semikolon getrennt werden."],
-    ...(!isCompany ? [["Geburtsdatum", "Als Text im Format JJJJ-MM-TT eingeben."]] : []),
+    ...(!isCompany ? [["Geburtsdatum", "Als Excel-Datum oder als Text im Format TT.MM.JJJJ bzw. JJJJ-MM-TT eingeben."]] : []),
     ["Telefon und PLZ", "Als Text eingeben, damit führende Nullen erhalten bleiben."],
     ["Import", "Eine Zeile entspricht einem Kunden. Kundendaten werden nur gespeichert, wenn alle Kundenzeilen gültig sind."],
   ]);

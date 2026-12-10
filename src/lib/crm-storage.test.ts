@@ -595,7 +595,7 @@ test("customer templates provide separate product-free workbooks that can be imp
     assert.ok(!headers.some((header) => /produkt|tarif/i.test(header)));
     assert.equal(headers.includes("Geburtsdatum"), type === "privat");
     assert.equal(headers.includes("Handelsregisternummer"), type === "firma");
-    XLSX.utils.sheet_add_aoa(sheet, [headers.map((header) => header === "Kundentyp" ? customerType : header === "Kundenname" ? name : "")], { origin: -1 });
+    XLSX.utils.sheet_add_aoa(sheet, [headers.map((header) => header === "Kundentyp" ? customerType : header === "Kundenname" ? name : header === "Geburtsdatum" ? "25.08.1990" : "")], { origin: -1 });
     const bytes = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
     const form = new FormData();
     form.set("file", new Blob([bytes]), "kunden.xlsx");
@@ -605,6 +605,49 @@ test("customer templates provide separate product-free workbooks that can be imp
   }
   const leads = (await storage.getDashboardData({ userId: "test-user", role: "user" })).leads;
   assert.deepEqual(leads.map((lead) => [lead.company, lead.customerKind]).sort(), [["Beispiel GmbH", "firma"], ["Max Beispiel", "privat"]]);
+  assert.equal(leads.find((lead) => lead.company === "Max Beispiel")?.birthDate, "1990-08-25");
+});
+
+test("customer import preserves Excel dates in both date systems and rejects invalid text dates atomically", async () => {
+  const XLSX = await import("xlsx");
+  const { POST } = await import("../app/api/campaigns/import/route");
+  const { createSessionToken, SESSION_COOKIE_NAME } = await import("./session");
+  const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken({
+    id: "test-user", username: "test-user", role: "user", realName: "", companyName: "", gesellschaft: "",
+  })}`;
+  await seed([]);
+  for (const [date1904, name, expected, format] of [
+    [false, "Standard", "1982-02-18", "m/d/yy"],
+    [true, "1904", "1986-02-19", "dd.mm.yyyy"],
+  ] as const) {
+    const sheet = XLSX.utils.aoa_to_sheet([
+      ["Kundentyp", "Kundenname", "Geburtsdatum"],
+      ["Privatkunde", name, 30000],
+    ]);
+    sheet.C2.z = format;
+    const workbook = XLSX.utils.book_new();
+    workbook.Workbook = { WBProps: { date1904 } };
+    XLSX.utils.book_append_sheet(workbook, sheet, "Kunden");
+    const bytes = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+    const form = new FormData();
+    form.set("file", new Blob([bytes]), "kunden.xlsx");
+    form.set("lifecycle", "customer");
+    const response = await POST(new Request("http://localhost/api/campaigns/import", { method: "POST", headers: { cookie }, body: form }));
+    assert.equal(response.status, 200, await response.text());
+    const leads = (await storage.getDashboardData({ userId: "test-user", role: "user" })).leads;
+    assert.equal(leads.find((lead) => lead.company === name)?.birthDate, expected);
+  }
+  await storage.importLeadsFromCsv("Kundentyp,Kundenname,Geburtsdatum\nPrivatkunde,ISO,2000-02-29", {
+    userId: "test-user", lifecycle: "customer",
+  });
+  await assert.rejects(storage.importLeadsFromCsv([
+    "Kundentyp,Kundenname,Geburtsdatum",
+    "Privatkunde,Gültig,01.01.1990",
+    "Privatkunde,Ungültig,29.02.2023",
+  ].join("\n"), { userId: "test-user", lifecycle: "customer" }), /Zeile 3: Geburtsdatum ist ungültig/);
+  const leads = (await storage.getDashboardData({ userId: "test-user", role: "user" })).leads;
+  assert.equal(leads.find((lead) => lead.company === "ISO")?.birthDate, "2000-02-29");
+  assert.equal(leads.some((lead) => lead.company === "Gültig"), false);
 });
 
 test("fresh campaign calls skip confirmed customers even when their call status is new", async () => {

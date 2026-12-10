@@ -310,17 +310,15 @@ export function normalizeLeadBirthDate(rawValue?: string): string | undefined {
   const value = (rawValue || "").trim();
   if (!value) return undefined;
 
-  const isoMatch = /^\d{4}-\d{2}-\d{2}$/.exec(value);
-  if (isoMatch) return value;
-
-  const germanMatch = /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/.exec(value);
-  if (germanMatch) {
-    const [, day, month, yearRaw] = germanMatch;
-    const year = Number(yearRaw.length === 2 ? `20${yearRaw}` : yearRaw);
-    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-  }
-
-  return value;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  const german = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(value);
+  const parts = iso ? [iso[1], iso[2], iso[3]] : german ? [german[3], german[2], german[1]] : undefined;
+  if (!parts) return undefined;
+  const [year, month, day] = parts.map(Number);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > daysInMonth[month - 1]) return undefined;
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 export function buildLeadProductRecord(input: Partial<LeadProductDetail> & { category: string; label?: string }): LeadProductDetail {

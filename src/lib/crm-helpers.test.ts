@@ -235,6 +235,10 @@ test("affiliation roles fall back to a valid default when empty", () => {
 test("german birth dates are normalized to ISO strings", () => {
   assert.equal(normalizeLeadBirthDate("25.08.1990"), "1990-08-25");
   assert.equal(normalizeLeadBirthDate("2024-04-03"), "2024-04-03");
+  assert.equal(normalizeLeadBirthDate("29.02.2024"), "2024-02-29");
+  assert.equal(normalizeLeadBirthDate("29.02.2023"), undefined);
+  assert.equal(normalizeLeadBirthDate("2024-13-01"), undefined);
+  assert.equal(normalizeLeadBirthDate("01.02.90"), undefined);
 });
 
 test("customer kind form config switches the required fields between private persons and companies", () => {

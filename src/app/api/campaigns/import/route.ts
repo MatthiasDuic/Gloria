@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
-import { importLeadsFromCsv } from "@/lib/storage";
+import { buildHeaderIndex, importLeadsFromCsv } from "@/lib/storage";
 import { getSessionUserFromRequest } from "@/lib/request-auth";
 
 export const runtime = "nodejs";
@@ -27,7 +27,7 @@ function decodeCsvBytes(bytes: Uint8Array): string {
 }
 
 function extractCsvFromWorkbook(bytes: Uint8Array): string {
-  const workbook = XLSX.read(bytes, { type: "array" });
+  const workbook = XLSX.read(bytes, { type: "array", cellNF: true });
   const firstSheetName = workbook.SheetNames[0];
 
   if (!firstSheetName) {
@@ -35,6 +35,29 @@ function extractCsvFromWorkbook(bytes: Uint8Array): string {
   }
 
   const sheet = workbook.Sheets[firstSheetName];
+  if (sheet["!ref"]) {
+    const range = XLSX.utils.decode_range(sheet["!ref"]);
+    const headers = Array.from({ length: range.e.c - range.s.c + 1 }, (_, index) => {
+      const cell = sheet[XLSX.utils.encode_cell({ r: range.s.r, c: range.s.c + index })];
+      return cell ? XLSX.utils.format_cell(cell) : "";
+    });
+    const birthDateColumn = buildHeaderIndex(headers).birthDate;
+    if (birthDateColumn !== undefined) {
+      for (let row = range.s.r + 1; row <= range.e.r; row++) {
+        const address = XLSX.utils.encode_cell({ r: row, c: range.s.c + birthDateColumn });
+        const cell = sheet[address];
+        if (!cell || cell.t !== "n" || typeof cell.v !== "number" || !cell.z || !XLSX.SSF.is_date(cell.z)) continue;
+        const date: { y: number; m: number; d: number } | null = XLSX.SSF.parse_date_code(cell.v, {
+          date1904: Boolean(workbook.Workbook?.WBProps?.date1904),
+        });
+        if (!date) throw new Error(`Zeile ${row + 1}: Geburtsdatum ist ungültig.`);
+        sheet[address] = {
+          t: "s",
+          v: `${String(date.y).padStart(4, "0")}-${String(date.m).padStart(2, "0")}-${String(date.d).padStart(2, "0")}`,
+        };
+      }
+    }
+  }
   return XLSX.utils.sheet_to_csv(sheet, { blankrows: false });
 }
 

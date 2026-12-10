@@ -49,7 +49,7 @@ import type {
   Topic,
 } from "./types";
 import { isSharedCampaignTopic, resolveCampaignPolicies, TOPICS } from "./types";
-import { buildLeadProductRecord, CampaignContactSelectionError, getCompanyContactPersons, getCallSource, isDueGloriaTask, isLegacyLeadOfferProduct, isLeadCustomer, migrateLegacyLeadOffer, normalizeLeadOffers, normalizeLeadProductDetails, type CampaignContactSelection } from "./crm-helpers";
+import { buildLeadProductRecord, CampaignContactSelectionError, getCompanyContactPersons, getCallSource, isDueGloriaTask, isLegacyLeadOfferProduct, isLeadCustomer, migrateLegacyLeadOffer, normalizeLeadBirthDate, normalizeLeadOffers, normalizeLeadProductDetails, type CampaignContactSelection } from "./crm-helpers";
 import { getMissingCrmFields } from "./crm-enrichment";
 
 const DATA_DIR = path.join(process.cwd(), "data");
@@ -607,7 +607,7 @@ function splitContactNames(value: string): string[] {
   return [...new Set(value.split(/\s*\/\s*/).map((name) => name.trim()).filter(Boolean))];
 }
 
-function buildHeaderIndex(headerRow: string[]): Record<string, number> {
+export function buildHeaderIndex(headerRow: string[]): Record<string, number> {
   const normalizedHeader = headerRow.map((value) => normalizeHeaderKey(value));
   const indexMap: Record<string, number> = {};
 
@@ -1510,7 +1510,12 @@ export async function importLeadsFromCsv(
     const directDial = lookup("directDial");
     const company = lookup("company");
     const contactName = lookup("contactName");
-    const birthDate = lookup("birthDate");
+    const rawBirthDate = lookup("birthDate");
+    const normalizedBirthDate = normalizeLeadBirthDate(rawBirthDate);
+    if (options?.lifecycle === "customer" && rawBirthDate && !normalizedBirthDate) {
+      throw new Error(`Zeile ${index + 2}: Geburtsdatum ist ungültig. Bitte TT.MM.JJJJ oder JJJJ-MM-TT verwenden.`);
+    }
+    const birthDate = normalizedBirthDate || rawBirthDate;
     const location = lookup("location");
     const topic = options?.overrideTopic || lookup("topic");
     const rawOwnerFromRow = lookup("customerOwner");
