@@ -2821,7 +2821,10 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                         />
                       </td>
                       <td><strong>{lead.company}</strong></td>
-                      {isCustomerWorkspace ? <td><span className={`customer-kind-badge ${lead.customerKind || "unknown"}`}>{lead.customerKind === "firma" ? "Firma" : lead.customerKind === "privat" ? "Privatkunde" : "Nicht festgelegt"}</span></td> : null}
+                      {isCustomerWorkspace ? <td>
+                        <span className={`customer-kind-badge ${lead.customerKind || "unknown"}`}>{lead.customerKind === "firma" ? "Firma" : lead.customerKind === "privat" ? "Privatkunde" : "Nicht festgelegt"}</span>
+                        <span className="customer-sales-unit">Vertriebseinheit: {currentUser?.role === "master" ? lead.customerOwner || "Nicht festgelegt" : "EIGENE"}</span>
+                      </td> : null}
                       <td>{contacts.length ? <ul className="company-contact-list">{contacts.map((person) => (
                         <li key={person.name}><strong>{person.name}</strong>{person.birthDate ? <small>Geburtsdatum: {person.birthDate}</small> : null}</li>
                       ))}</ul> : "–"}</td>
@@ -4691,6 +4694,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
 
         .gloria-crm .customer-kind-badge.firma { background: #e6f0fb; color: #1e4c7a; }
         .gloria-crm .customer-kind-badge.privat { background: #eaf5ee; color: #28603e; }
+        .gloria-crm .customer-sales-unit { display: block; margin-top: 0.35rem; color: #61748a; font-size: 0.78rem; }
 
         .gloria-crm .btn-small {
           padding: 0.5rem 1rem;
