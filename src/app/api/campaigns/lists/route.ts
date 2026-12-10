@@ -8,6 +8,7 @@ import {
   createCampaignRunFromFirmList,
   deleteCampaignList,
   deleteFirmList,
+  deleteLeadActivities,
   deleteLeads,
   getLeadById,
   getDashboardData,
@@ -61,12 +62,13 @@ export async function POST(request: Request) {
     }
 
     const payload = (await request.json().catch(() => ({}))) as {
-      action?: "start" | "stop" | "run" | "delete" | "delete_firm_list" | "delete_lead" | "delete_leads" | "update_note" | "add_lead_note" | "convert_to_customer" | "update_lead_details" | "delete_lead_activity" | "add_outlook_email" | "add_lead_task" | "complete_lead_task";
+      action?: "start" | "stop" | "run" | "delete" | "delete_firm_list" | "delete_lead" | "delete_leads" | "update_note" | "add_lead_note" | "convert_to_customer" | "update_lead_details" | "delete_lead_activity" | "delete_lead_activities" | "add_outlook_email" | "add_lead_task" | "complete_lead_task";
       listId?: string;
       topic?: string;
       contactSelections?: unknown;
       leadId?: string;
       activityId?: string;
+      activityIds?: unknown;
       leadIds?: string[];
       note?: string;
       noteId?: string;
@@ -175,18 +177,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, action, lead: updatedLead });
     }
 
-    if (action === "delete_lead_activity") {
-      if (!leadId || typeof payload.activityId !== "string" || !payload.activityId.trim()) {
+    if (action === "delete_lead_activity" || action === "delete_lead_activities") {
+      const ids = action === "delete_lead_activity" ? [payload.activityId] : payload.activityIds;
+      if (!leadId || !Array.isArray(ids) || !ids.length || ids.length > 200
+        || ids.some((id) => typeof id !== "string" || !id.trim())) {
         return NextResponse.json({ error: "Kunde und Historieneintrag sind erforderlich." }, { status: 400 });
       }
-      const lead = await getLeadById(leadId, sessionUser.id);
-      if (!lead || !lead.activities?.some((entry) => entry.id === payload.activityId)) {
+      const updatedLead = await deleteLeadActivities(leadId, ids, sessionUser.id);
+      if (!updatedLead) {
         return NextResponse.json({ error: "Historieneintrag nicht gefunden." }, { status: 404 });
       }
-      const updatedLead = await updateLeadDetails(leadId, {
-        activities: lead.activities.filter((entry) => entry.id !== payload.activityId),
-      }, sessionUser.id);
-      if (!updatedLead) return NextResponse.json({ error: "Kunde nicht gefunden." }, { status: 404 });
       return NextResponse.json({ ok: true, lead: updatedLead });
     }
 

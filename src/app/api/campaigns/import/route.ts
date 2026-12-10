@@ -91,6 +91,7 @@ export async function POST(request: Request) {
           listId: requestedListId || undefined,
           listName: inferredListName || undefined,
           userId: sessionUser.id,
+          ownSalesUnit: sessionUser.role !== "master",
           overrideTopic: requestedTopic || undefined,
           lifecycle,
         });
@@ -127,6 +128,7 @@ export async function POST(request: Request) {
       listId: payload.listId,
       listName: payload.listName,
       userId: sessionUser.id,
+      ownSalesUnit: sessionUser.role !== "master",
       lifecycle: payload.lifecycle === "customer" ? "customer" : "prospect",
     });
     return NextResponse.json(result);

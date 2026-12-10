@@ -13,6 +13,7 @@ import {
   compareCrmSortValues,
   getCallSource,
   getCallWorkspaceData,
+  groupCustomerHistory,
   isDueGloriaTask,
   isLeadCustomer,
   normalizeLeadAffiliationRole,
@@ -25,6 +26,21 @@ import {
 } from "./crm-helpers.ts";
 import type { CallReport, DashboardData, Lead } from "./types";
 import { CALENDAR_VIEWS, formatCalendarPeriod, getCalendarDays, getCalendarEntryColor, moveCalendarDate, saveCalendarCallback } from "./calendar-view";
+
+test("customer history groups old and mixed activities and sorts reports with activities", () => {
+  const groups = groupCustomerHistory([
+    { id: "product", type: "details_updated", message: "Kundendaten aktualisiert: products, productDetails, offers", createdAt: "2026-01-01" },
+    { id: "mixed", type: "details_updated", message: "Kundendaten aktualisiert: company, offers", createdAt: "2026-01-02" },
+    { id: "old", type: "details_updated", message: "Kundendaten aktualisiert.", createdAt: "2026-01-03" },
+    { id: "task", type: "task_created", message: "Aufgabe erstellt", createdAt: "2026-01-04" },
+    { id: "mail", type: "email_logged", message: "Gloria-E-Mail", createdAt: "2026-01-01" },
+  ], [{ id: "call", conversationDate: "2026-01-05" } as CallReport]);
+  const ids = (category: keyof typeof groups) => groups[category].map((entry) => entry.kind === "activity" ? entry.activity.id : entry.report.id);
+  assert.deepEqual(ids("Stammdaten"), ["old", "mixed"]);
+  assert.deepEqual(ids("Produkte"), ["mixed", "product"]);
+  assert.deepEqual(ids("Aufgaben"), ["task"]);
+  assert.deepEqual(ids("Gloria"), ["call", "mail"]);
+});
 
 test("customer production separates actual product values from policied offer forecasts", () => {
   const product = buildLeadProductRecord({ category: "KFZ", label: "Auto", actualUnits: 1.5, actualCommissionEUR: 100 });

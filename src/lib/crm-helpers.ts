@@ -1,7 +1,40 @@
-import type { CallReport, CallSource, DashboardData, Lead, LeadOfferDetail, LeadOfferStatus, LeadProductDetail, LeadTask } from "./types";
+import type { CallReport, CallSource, DashboardData, Lead, LeadActivity, LeadOfferDetail, LeadOfferStatus, LeadProductDetail, LeadTask } from "./types";
 
 export type CrmWorkspace = "dashboard" | "campaigns" | "companies" | "private" | "calendar" | "profile";
 export type CrmCampaignTab = "lists" | "prospects" | "followups" | "calls";
+
+export const HISTORY_CATEGORIES = ["Stammdaten", "Produkte", "Aufgaben", "Gloria"] as const;
+export type HistoryCategory = typeof HISTORY_CATEGORIES[number];
+export type HistoryEntry = { kind: "activity"; activity: LeadActivity } | { kind: "report"; report: CallReport };
+
+export function getActivityHistoryCategories(activity: LeadActivity): HistoryCategory[] {
+  if (activity.type === "task_created" || activity.type === "task_completed") return ["Aufgaben"];
+  if (activity.type === "email_logged") return ["Gloria"];
+  if (activity.type !== "details_updated") return ["Stammdaten"];
+  const prefix = "Kundendaten aktualisiert: ";
+  if (!activity.message.startsWith(prefix)) return ["Stammdaten"];
+  const fields = activity.message.slice(prefix.length).split(",").map((field) => field.trim()).filter(Boolean);
+  const productFields = new Set(["products", "productDetails", "offers"]);
+  const categories: HistoryCategory[] = [];
+  if (!fields.length || fields.some((field) => !productFields.has(field))) categories.push("Stammdaten");
+  if (fields.some((field) => productFields.has(field))) categories.push("Produkte");
+  return categories;
+}
+
+export function groupCustomerHistory(activities: LeadActivity[], reports: CallReport[]): Record<HistoryCategory, HistoryEntry[]> {
+  const groups: Record<HistoryCategory, HistoryEntry[]> = { Stammdaten: [], Produkte: [], Aufgaben: [], Gloria: [] };
+  for (const activity of activities) {
+    for (const category of getActivityHistoryCategories(activity)) groups[category].push({ kind: "activity", activity });
+  }
+  for (const report of reports) groups.Gloria.push({ kind: "report", report });
+  for (const category of HISTORY_CATEGORIES) {
+    groups[category].sort((a, b) => {
+      const date = (entry: HistoryEntry) => Date.parse(entry.kind === "activity" ? entry.activity.createdAt : entry.report.conversationDate) || 0;
+      return date(b) - date(a);
+    });
+  }
+  return groups;
+}
 
 export function getCallSource(report: Pick<CallReport, "callSource" | "leadId" | "summary">, leads: Lead[] = []): CallSource {
   if (report.callSource) return report.callSource;

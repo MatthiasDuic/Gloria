@@ -49,6 +49,57 @@ async function seed(leads: Lead[]) {
   await writeFile(path.join(fixtureDirectory, "data", "reports.json"), "[]");
 }
 
+test("sales unit is own for user imports while master assignments and tenant isolation remain intact", async () => {
+  const { POST: importCustomers } = await import("../app/api/campaigns/import/route");
+  const { POST: updateLead } = await import("../app/api/campaigns/lists/route");
+  const { GET: template } = await import("../app/api/crm/customer-template/route");
+  const { createSessionToken, SESSION_COOKIE_NAME } = await import("./session");
+  const XLSX = await import("xlsx");
+  const cookie = (id: string, role: "user" | "master") => `${SESSION_COOKIE_NAME}=${createSessionToken({
+    id, username: id, role, realName: "", companyName: "", gesellschaft: "",
+  })}`;
+  const userCookie = cookie("test-user", "user");
+  const masterCookie = cookie("master-user", "master");
+  await seed([{ ...sampleLead, customerOwner: "BarmeniaGothaer" }, { ...sampleLead, id: "foreign", userId: "other-user" }]);
+  const importJson = (auth: string, owner: string, listName = "Agentur-Duic") => importCustomers(new Request("http://localhost/api/campaigns/import", {
+    method: "POST", headers: { cookie: auth, "content-type": "application/json" },
+    body: JSON.stringify({ csvText: `Kundentyp,Kundenname,Vertriebseinheit\nFirma,Import GmbH,${owner}`, lifecycle: "customer", listName }),
+  }));
+  assert.equal((await importJson(userCookie, "EIGENE")).status, 200);
+  assert.equal((await importJson(userCookie, "")).status, 200);
+  assert.notEqual((await importJson(userCookie, "Agentur-Duic")).status, 200);
+  assert.equal((await importJson(masterCookie, "BarmeniaGothaer")).status, 200);
+  const form = new FormData();
+  form.set("file", new Blob(["Kundentyp,Kundenname,Vertriebseinheit\nFirma,Datei GmbH,EIGENE"], { type: "text/csv" }), "kunden.csv");
+  form.set("lifecycle", "customer");
+  assert.equal((await importCustomers(new Request("http://localhost/api/campaigns/import", {
+    method: "POST", headers: { cookie: userCookie }, body: form,
+  }))).status, 200);
+  const ownLeads = (await storage.getDashboardData({ userId: "test-user", role: "user" })).leads;
+  assert.equal(ownLeads.filter((lead) => lead.company === "Import GmbH" || lead.company === "Datei GmbH").length, 3);
+  assert.ok(ownLeads.filter((lead) => lead.company !== sampleLead.company).every((lead) => !lead.customerOwner));
+  assert.ok(!ownLeads.some((lead) => lead.id === "foreign"));
+  const masterLeads = (await storage.getDashboardData({ userId: "master-user", role: "master" })).leads;
+  assert.equal(masterLeads.find((lead) => lead.company === "Import GmbH")?.customerOwner, "BarmeniaGothaer");
+  const update = (leadId: string) => updateLead(new Request("http://localhost/api/campaigns/lists", {
+    method: "POST", headers: { cookie: userCookie, "content-type": "application/json" },
+    body: JSON.stringify({ action: "update_lead_details", leadId, updates: { customerOwner: "Agentur-Duic" } }),
+  }));
+  assert.equal((await update("foreign")).status, 404);
+  assert.equal((await update(sampleLead.id)).status, 200);
+  assert.equal((await storage.getLeadById(sampleLead.id, "test-user"))?.customerOwner, "BarmeniaGothaer");
+  for (const [auth, expected, forbidden] of [
+    [userCookie, "EIGENE", "Agentur-Duic"],
+    [masterCookie, "Agentur-Duic", "EIGENE"],
+  ]) {
+    const response = await template(new Request("http://localhost/api/crm/customer-template?type=firma", { headers: { cookie: auth } }));
+    const workbook = XLSX.read(await response.arrayBuffer(), { type: "array" });
+    const instructions = XLSX.utils.sheet_to_csv(workbook.Sheets.Hinweise);
+    assert.match(instructions, new RegExp(expected));
+    assert.doesNotMatch(instructions, new RegExp(forbidden));
+  }
+});
+
 test("bank details persist, can be cleared, and remain isolated by user", async () => {
   const { POST } = await import("../app/api/campaigns/lists/route");
   const { createSessionToken, SESSION_COOKIE_NAME } = await import("./session");
@@ -84,8 +135,9 @@ test("removing a history activity persists without creating another entry", asyn
   const activities: NonNullable<Lead["activities"]> = [
     { id: "old", type: "details_updated", message: "Alter Eintrag", createdAt: "2026-01-01T10:00:00Z" },
     { id: "keep", type: "details_updated", message: "Anderer Eintrag", createdAt: "2026-01-02T10:00:00Z" },
+    { id: "third", type: "task_created", message: "Aufgabe erstellt", createdAt: "2026-01-03T10:00:00Z" },
   ];
-  await seed([{ ...sampleLead, activities }, { ...sampleLead, id: "foreign", userId: "other-user", activities }]);
+  await seed([{ ...sampleLead, products: ["Hausrat"], activities }, { ...sampleLead, id: "foreign", userId: "other-user", activities }]);
   const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken({
     id: "test-user", username: "test-user", role: "user", realName: "", companyName: "", gesellschaft: "",
   })}`;
@@ -93,14 +145,25 @@ test("removing a history activity persists without creating another entry", asyn
     method: "POST", headers: { cookie, "Content-Type": "application/json" },
     body: JSON.stringify({ action: "delete_lead_activity", leadId, activityId }),
   }));
+  const removeMany = (leadId: string, activityIds: unknown) => POST(new Request("http://localhost/api/campaigns/lists", {
+    method: "POST", headers: { cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "delete_lead_activities", leadId, activityIds }),
+  }));
   assert.equal((await remove("foreign", "old")).status, 404);
   assert.equal((await remove(sampleLead.id, "missing")).status, 404);
   assert.equal((await remove(sampleLead.id, "")).status, 400);
+  assert.equal((await removeMany(sampleLead.id, [])).status, 400);
+  assert.equal((await removeMany("foreign", ["old", "keep"])).status, 404);
+  assert.equal((await removeMany(sampleLead.id, ["old", "missing"])).status, 404);
+  assert.equal((await storage.getLeadById(sampleLead.id, sampleLead.userId))?.activities?.length, 3);
   assert.equal((await remove(sampleLead.id, "old")).status, 200);
-  assert.deepEqual((await storage.getLeadById(sampleLead.id, sampleLead.userId))?.activities?.map((entry) => entry.id), ["keep"]);
-  assert.equal((await remove(sampleLead.id, "keep")).status, 200);
-  assert.equal((await storage.getLeadById(sampleLead.id, sampleLead.userId))?.activities?.length || 0, 0);
-  assert.equal((await storage.getLeadById("foreign", "other-user"))?.activities?.length, 2);
+  assert.deepEqual((await storage.getLeadById(sampleLead.id, sampleLead.userId))?.activities?.map((entry) => entry.id), ["keep", "third"]);
+  assert.equal((await removeMany(sampleLead.id, ["keep", "third"])).status, 200);
+  const saved = await storage.getLeadById(sampleLead.id, sampleLead.userId);
+  assert.equal(saved?.activities?.length || 0, 0);
+  assert.deepEqual(saved?.products, ["Hausrat"]);
+  assert.equal(saved?.productDetails, undefined);
+  assert.equal((await storage.getLeadById("foreign", "other-user"))?.activities?.length, 3);
 });
 
 test("repeated final reports do not count one physical call as multiple attempts", async () => {

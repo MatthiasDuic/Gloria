@@ -5,7 +5,7 @@ import GloriaAppShell, { type GloriaAppView } from "@/components/GloriaAppShell"
 import type { CrmSavedView, CrmUiPreferences, DashboardData, Lead, LeadOfferDetail, LeadProductDetail, TopicPolicyConfig, Topic } from "@/lib/types";
 import { TOPICS } from "@/lib/types";
 import topicPolicyDefaults from "../../data/topic-policies.json";
-import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, calculateAnnualContribution, getCompanyContactPersons, getCallSource, getCallWorkspaceData, getCrmWorkspaceLeads, isCrmFirmListLead, isLeadCustomer, isLegacyLeadOfferProduct, migrateLegacyLeadOffer, parseEuroAmount, PAYMENT_FREQUENCIES, summarizeCustomerProduction, validateLeadOffers, type CampaignContactSelection, type CrmCalendarEntry, type CrmCampaignTab, type CrmWorkspace } from "@/lib/crm-helpers";
+import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, calculateAnnualContribution, getCompanyContactPersons, getCallSource, getCallWorkspaceData, getCrmWorkspaceLeads, groupCustomerHistory, HISTORY_CATEGORIES, isCrmFirmListLead, isLeadCustomer, isLegacyLeadOfferProduct, migrateLegacyLeadOffer, parseEuroAmount, PAYMENT_FREQUENCIES, summarizeCustomerProduction, validateLeadOffers, type CampaignContactSelection, type CrmCalendarEntry, type CrmCampaignTab, type CrmWorkspace, type HistoryCategory, type HistoryEntry } from "@/lib/crm-helpers";
 import { parseReportTranscriptFallback } from "@/lib/transcript-utils";
 import { saveCalendarCallback } from "@/lib/calendar-view";
 import { MAX_CONCURRENT_OUTBOUND_CALLS } from "@/lib/outbound-call-queue-constants";
@@ -402,6 +402,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   const [refreshing, setRefreshing] = useState(false);
   const [detailTab, setDetailTab] = useState<"overview" | "products" | "tasks" | "history" | "communication" | "crm">("overview");
   const [selectedLead, setSelectedLead] = useState<DashboardData["leads"][number] | null>(null);
+  const [selectedHistory, setSelectedHistory] = useState<Partial<Record<HistoryCategory, string[]>>>({});
   const [selectedReport, setSelectedReport] = useState<DashboardData["reports"][number] | null>(null);
   const [reportTranscript, setReportTranscript] = useState<Array<{ speaker: string; text: string; latencyMs?: number }>>([]);
   const [reportTranscriptLoading, setReportTranscriptLoading] = useState(false);
@@ -587,7 +588,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     if (filterTopic && !isFirmListContacts && activeView !== "companies") {
       leads = leads.filter((l) => l.topic === filterTopic);
     }
-    if (filterOwner) {
+    if (currentUser?.role === "master" && filterOwner) {
       leads = leads.filter((l) => (l.customerOwner || "") === filterOwner);
     }
     if (filterCustomerKind && (activeView === "companies" || activeView === "private")) {
@@ -615,7 +616,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       );
     }
     return leads;
-  }, [activeView, data.leads, filterStatus, filterTopic, filterOwner, filterCustomerKind, filterContact, filterCampaignListId, searchQuery, isFirmListContacts]);
+  }, [activeView, data.leads, filterStatus, filterTopic, filterOwner, filterCustomerKind, filterContact, filterCampaignListId, searchQuery, isFirmListContacts, currentUser?.role]);
 
   const appointmentProspects = useMemo(() => {
     const appointments = new Map<string, { lead: Lead; appointmentAt: string }>();
@@ -788,7 +789,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       id: `view-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       name,
       search: searchQuery,
-      owner: filterOwner,
+      owner: currentUser?.role === "master" ? filterOwner : "",
       customerKind: filterCustomerKind,
       pipelineStage: "",
       contactFilter: filterContact,
@@ -917,7 +918,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     ].join(",");
 
     const rows = selected.map((lead) => [
-      escapeCsvCell(lead.customerOwner),
+      escapeCsvCell(currentUser?.role === "master" ? lead.customerOwner : "EIGENE"),
       escapeCsvCell(lead.customerKind),
       escapeCsvCell(lead.company),
       escapeCsvCell(lead.contactGroupNames || lead.contactName),
@@ -949,10 +950,10 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       return;
     }
 
-    const listName = `${draft.owner} | Manuell hinzugefügt`;
+    const listName = currentUser?.role === "master" ? `${draft.owner} | Manuell hinzugefügt` : "Manuell hinzugefügt";
     const header = "customerOwner,customerKind,company,contactName,phone,directDial,email,website,industry,addressStreet,addressPostalCode,addressCity,addressCountry,birthDate,registryNumber,registryCourt,foundedYear,employeeCount,vatId,note";
     const row = [
-      escapeCsvCell(draft.owner),
+      escapeCsvCell(currentUser?.role === "master" ? draft.owner : "EIGENE"),
       escapeCsvCell(draft.customerKind),
       escapeCsvCell(draft.company),
       escapeCsvCell(draft.customerKind === "privat" ? draft.company : draft.contactName),
@@ -1275,28 +1276,54 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     }
   }
 
-  const deleteLeadActivity = useCallback(async (activityId: string) => {
-    if (!selectedLead || !confirm("Diesen Historieneintrag unwiderruflich löschen?")) return;
+  const deleteHistoryEntries = useCallback(async (category: HistoryCategory, entries: HistoryEntry[]) => {
+    if (!selectedLead || !entries.length) return;
+    const reportCount = entries.filter((entry) => entry.kind === "report").length;
+    const warning = reportCount
+      ? " Anrufreports und zugehörige Aufzeichnungen werden auch aus anderen Ansichten gelöscht."
+      : "";
+    if (!confirm(`${entries.length} Eintrag/Einträge aus „${category}“ unwiderruflich löschen? Einträge mit mehreren Kategorien verschwinden überall.${warning}`)) return;
     setBusy(true);
+    let deleted = 0;
+    const forget = (key: string) => setSelectedHistory((current) => {
+      const next = { ...current };
+      for (const name of HISTORY_CATEGORIES) next[name] = (next[name] || []).filter((id) => id !== key);
+      return next;
+    });
     try {
-      const response = await fetch("/api/campaigns/lists", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "delete_lead_activity", leadId: selectedLead.id, activityId }),
-      });
-      const payload = await response.json() as { error?: string; lead?: Lead };
-      if (!response.ok || !payload.lead) throw new Error(payload.error || "Historieneintrag konnte nicht gelöscht werden.");
-      const updatedLead = payload.lead;
-      setData((current) => ({ ...current, leads: current.leads.map((lead) => lead.id === updatedLead.id ? updatedLead : lead) }));
-      setSelectedLead(updatedLead);
-      setNotice("✓ Historieneintrag gelöscht.");
+      const activities = entries.filter((entry) => entry.kind === "activity").map((entry) => entry.activity.id);
+      if (activities.length) {
+        const response = await fetch("/api/campaigns/lists", {
+          method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete_lead_activities", leadId: selectedLead.id, activityIds: activities }),
+        });
+        const payload = await response.json() as { error?: string; lead?: Lead };
+        if (!response.ok || !payload.lead) throw new Error(payload.error || "Historieneinträge konnten nicht gelöscht werden.");
+        const updatedLead = payload.lead;
+        setData((current) => ({ ...current, leads: current.leads.map((lead) => lead.id === updatedLead.id ? updatedLead : lead) }));
+        setSelectedLead((current) => current?.id === updatedLead.id ? updatedLead : current);
+        activities.forEach((id) => forget(`activity:${id}`));
+        deleted += activities.length;
+      }
+      for (const entry of entries) {
+        if (entry.kind !== "report") continue;
+        const response = await fetch(`/api/reports?reportId=${encodeURIComponent(entry.report.id)}`, { method: "DELETE", credentials: "include" });
+        const payload = await response.json() as { error?: string };
+        if (!response.ok) throw new Error(payload.error || "Anrufreport konnte nicht gelöscht werden.");
+        const reportId = entry.report.id;
+        setData((current) => ({ ...current, reports: current.reports.filter((report) => report.id !== reportId) }));
+        setCalendarData((current) => ({ ...current, reports: current.reports.filter((report) => report.id !== reportId) }));
+        forget(`report:${reportId}`);
+        deleted++;
+      }
+      if (reportCount) await reloadLiveData();
+      setNotice(`✓ ${deleted} Historieneintrag/Einträge gelöscht.`);
     } catch (error) {
-      setNotice(`✗ ${error instanceof Error ? error.message : "Historieneintrag konnte nicht gelöscht werden."}`);
+      setNotice(`✗ ${deleted} Eintrag/Einträge gelöscht. ${error instanceof Error ? error.message : "Weitere Einträge konnten nicht gelöscht werden."}`);
     } finally {
       setBusy(false);
     }
-  }, [selectedLead]);
+  }, [selectedLead, reloadLiveData]);
 
   const saveLeadStammdaten = useCallback(() => {
     if (!leadDetailsDraft) return;
@@ -2224,14 +2251,14 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   }
 
   useEffect(() => {
-    if (!crmPrefsReady) return;
+    if (!crmPrefsReady || !currentUser?.role) return;
 
     const snapshot: CrmUiPreferences = {
       crmTab: activeCrmTab,
       crmWorkspace: activeView,
       crmCampaignTab: campaignTab,
       crmSearch: searchQuery,
-      crmTypeFilter: filterOwner,
+      crmTypeFilter: currentUser?.role === "master" ? filterOwner : "",
       crmCustomerKindFilter: filterCustomerKind,
       crmContactFilter: filterContact,
     };
@@ -2254,7 +2281,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     }, 800);
 
     return () => clearTimeout(timer);
-  }, [activeCrmTab, activeView, campaignTab, crmPrefsReady, searchQuery, filterOwner, filterCustomerKind, filterContact]);
+  }, [activeCrmTab, activeView, campaignTab, crmPrefsReady, searchQuery, filterOwner, filterCustomerKind, filterContact, currentUser?.role]);
 
   useEffect(() => {
     setLeadNoteDraft("");
@@ -2320,6 +2347,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
 
   useEffect(() => {
     setDetailTab("overview");
+    setSelectedHistory({});
   }, [selectedLead?.id]);
 
   useEffect(() => {
@@ -2639,10 +2667,10 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                     <label>Umsatzsteuer-ID<input className="input" value={addCustomerDraft.vatId} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, vatId: event.target.value }))} /></label>
                   </>
                 ) : null}
-                <label>Vertriebseinheit<select className="input" value={addCustomerDraft.owner} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, owner: event.target.value as ManualCustomerDraft["owner"] }))}>
+                {currentUser?.role === "master" ? <label>Vertriebseinheit<select className="input" value={addCustomerDraft.owner} onChange={(event) => setAddCustomerDraft((current) => ({ ...current, owner: event.target.value as ManualCustomerDraft["owner"] }))}>
                   <option value="Agentur-Duic">Agentur-Duic</option>
                   <option value="BarmeniaGothaer">BarmeniaGothaer</option>
-                </select></label>
+                </select></label> : <label>Vertriebseinheit<input className="input" value="EIGENE" readOnly /></label>}
               </div>
               <textarea
                 className="notes-input top-gap"
@@ -2695,11 +2723,11 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
               <option value="">Alle Themen</option>
               {campaignTopics.map((t) => <option key={t} value={t}>{t}</option>)}
             </select> : null}
-            <select value={filterOwner} onChange={(e) => setFilterOwner(e.target.value as typeof filterOwner)} className="filter-select">
+            {currentUser?.role === "master" ? <select value={filterOwner} onChange={(e) => setFilterOwner(e.target.value as typeof filterOwner)} className="filter-select">
               <option value="">Alle Owner</option>
               <option value="BarmeniaGothaer">BarmeniaGothaer</option>
               <option value="Agentur-Duic">Agentur-Duic</option>
-            </select>
+            </select> : <select value="EIGENE" aria-label="Vertriebseinheit" className="filter-select" disabled><option value="EIGENE">EIGENE</option></select>}
             <select
               value={filterContact}
               onChange={(e) => setFilterContact(e.target.value as typeof filterContact)}
@@ -2858,6 +2886,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     const crmEmails = getCrmRecords(companyData.emails);
     const crmDocuments = getCrmRecords(companyData.documents);
     const production = summarizeCustomerProduction(productDrafts, offerDrafts);
+    const history = groupCustomerHistory(selectedLead.activities || [], data.reports.filter((report) => reportMatchesLead(report, selectedLead)));
     return (
       <div ref={contactPanelRef} className="contact-detail-panel full-page-detail" role="dialog" aria-modal="true" tabIndex={-1} aria-label={`Kontaktakte ${selectedLead.contactName || selectedLead.company}`}>
         <div className="detail-header">
@@ -2911,9 +2940,9 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                       } : current)} /></label>
                       {!isPrivateCustomer ? <label>Namen bearbeiten (mit / trennen)<input className="input" placeholder="Mehrere Namen mit / trennen" value={leadDetailsDraft.contactName} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, contactName: event.target.value } : current)} /></label> : null}
                       {isPrivateCustomer || getCompanyContactPersons(selectedLead).length <= 1 || selectedLead.listId?.startsWith("crm-run-") ? <label>{isPrivateCustomer ? "Geburtsdatum" : "Geburtsdatum des Anrufziels"}<input className="input" type="date" value={leadDetailsDraft.birthDate || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, birthDate: event.target.value } : current)} /></label> : null}
-                      <label>Vertriebseinheit<select className="input" value={leadDetailsDraft.customerOwner || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, customerOwner: (event.target.value || undefined) as Lead["customerOwner"] } : current)}>
+                      {currentUser?.role === "master" ? <label>Vertriebseinheit<select className="input" value={leadDetailsDraft.customerOwner || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, customerOwner: (event.target.value || undefined) as Lead["customerOwner"] } : current)}>
                         <option value="">Vertriebseinheit</option><option value="Agentur-Duic">Agentur-Duic</option><option value="BarmeniaGothaer">BarmeniaGothaer</option>
-                      </select></label>
+                      </select></label> : <label>Vertriebseinheit<input className="input" value="EIGENE" readOnly /></label>}
                 </div></fieldset>
                 <fieldset className="master-data-group"><legend>Kontakt</legend><div className="add-customer-grid">
                       <label>Telefon<input className="input" type="tel" value={leadDetailsDraft.phone} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, phone: event.target.value } : current)} /></label>
@@ -3035,7 +3064,13 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
 
           <div className="detail-section" hidden={detailTab !== "products"}>
             <div className="portfolio-heading">
-              <div><h4>Produkte &amp; Angebote</h4><p>Verträge und Angebote für diesen Kontakt verwalten.</p></div>
+              <div className="portfolio-intro">
+                <h4>Produkte &amp; Angebote</h4><p>Verträge und Angebote für diesen Kontakt verwalten.</p>
+                <div className="portfolio-actions">
+                  <button className="btn" disabled={busy} onClick={() => handleOpenProductModal()}>+ Produkt hinzufügen</button>
+                  <button className="btn ghost" disabled={busy} onClick={() => handleOpenOfferModal()}>+ Angebot hinzufügen</button>
+                </div>
+              </div>
               <section className="production-summary" aria-label="Produktion beim Kunden">
                 <div><h4>Produktion beim Kunden</h4><p>Summen der erfassten Ist-Werte aus Produkten und der erwarteten Werte aus policierten Angeboten; nicht erfasste Werte sind nicht enthalten.</p></div>
                 <div className="production-metrics">
@@ -3196,40 +3231,50 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                 </div>
               )}
             </section>
-            <div className="portfolio-actions">
-              <button className="btn" disabled={busy} onClick={() => handleOpenProductModal()}>+ Produkt hinzufügen</button>
-              <button className="btn ghost" disabled={busy} onClick={() => handleOpenOfferModal()}>+ Angebot hinzufügen</button>
-            </div>
           </div>
 
           <div className="detail-section" hidden={detailTab !== "history"}>
             <h4>Interaktionshistorie</h4>
-            <div className="activity-timeline">
-              {!selectedLead.activities?.length && !data.reports.some((report) => reportMatchesLead(report, selectedLead))
-                ? <p className="subtle">Noch keine Historieneinträge vorhanden.</p> : null}
-              {(selectedLead.activities || []).map((activity) => (
-                <div key={activity.id} className="activity-item"><div className="activity-date">{formatDate(activity.createdAt)}</div><div className="activity-content">{activity.message}</div><button className="btn-small ghost" disabled={busy} onClick={() => void deleteLeadActivity(activity.id)}>Eintrag löschen</button></div>
-              ))}
-              {((data.reports || []).filter((r) => reportMatchesLead(r, selectedLead)) || [])
-                .sort((a, b) => Date.parse(b.conversationDate || "0") - Date.parse(a.conversationDate || "0"))
-                .map((report) => (
-                  <div key={report.id} className="activity-item">
-                    <div className="activity-date">{formatDate(report.conversationDate)}</div>
-                    <div className="activity-content">
-                      <div className="activity-outcome">{formatReportResult(report)}</div>
-                      <div className="activity-summary">{report.summary || "(Keine Notiz)"}</div>
-                      {report.appointmentAt && (
-                        <div className="activity-appointment">
-                          📅 Termin: {formatDate(report.appointmentAt)}
-                        </div>
-                      )}
-                      {report.nextCallAt ? <div className="subtle">Vereinbarter Rückruf: {formatDate(report.nextCallAt)}</div> : null}
-                      {!isPrivateCustomerReport(report) ? <button className="btn-small ghost" onClick={() => openReportDetail(report)}>Anrufdetails</button> : null}
-                      <button className="btn-small ghost" disabled={busy} onClick={() => void deleteCrmReport(report)}>Report löschen</button>
-                    </div>
+            <p className="subtle">Änderungen mit mehreren Themen erscheinen in mehreren Kategorien und werden beim Löschen überall entfernt.</p>
+            {HISTORY_CATEGORIES.map((category) => {
+              const entries = history[category];
+              const selected = selectedHistory[category] || [];
+              const entryKey = (entry: HistoryEntry) => entry.kind === "activity" ? `activity:${entry.activity.id}` : `report:${entry.report.id}`;
+              const selectedEntries = entries.filter((entry) => selected.includes(entryKey(entry)));
+              return <section className="history-category" key={category}>
+                <div className="history-category-heading">
+                  <h4>{category} <span className="portfolio-count">{entries.length}</span></h4>
+                  <div className="history-actions">
+                    <button className="btn-small ghost" disabled={busy || !selectedEntries.length} onClick={() => void deleteHistoryEntries(category, selectedEntries)}>Markierte löschen</button>
+                    <button className="btn-small danger" disabled={busy || !entries.length} onClick={() => void deleteHistoryEntries(category, entries)}>Alle löschen</button>
                   </div>
-                ))}
-            </div>
+                </div>
+                {!entries.length ? <p className="subtle">Keine Einträge vorhanden.</p> : <div className="activity-timeline">
+                  {entries.map((entry) => {
+                    const key = entryKey(entry);
+                    return <div key={key} className="activity-item history-entry">
+                      <label className="history-select">
+                        <input type="checkbox" disabled={busy} checked={selected.includes(key)} aria-label={`${entry.kind === "activity" ? entry.activity.message : `Anruf: ${formatReportResult(entry.report)}`} in ${category} markieren`}
+                          onChange={(event) => {
+                            const checked = event.target.checked;
+                            setSelectedHistory((current) => ({ ...current, [category]: checked
+                              ? [...(current[category] || []), key]
+                              : (current[category] || []).filter((id) => id !== key) }));
+                          }} />
+                        <span className="activity-date">{formatDate(entry.kind === "activity" ? entry.activity.createdAt : entry.report.conversationDate)}</span>
+                      </label>
+                      {entry.kind === "activity" ? <div className="activity-content">{entry.activity.message}</div> : <div className="activity-content">
+                        <div className="activity-outcome">{formatReportResult(entry.report)}</div>
+                        <div className="activity-summary">{entry.report.summary || "(Keine Notiz)"}</div>
+                        {entry.report.appointmentAt ? <div className="activity-appointment">📅 Termin: {formatDate(entry.report.appointmentAt)}</div> : null}
+                        {entry.report.nextCallAt ? <div className="subtle">Vereinbarter Rückruf: {formatDate(entry.report.nextCallAt)}</div> : null}
+                        {!isPrivateCustomerReport(entry.report) ? <button className="btn-small ghost" onClick={() => openReportDetail(entry.report)}>Anrufdetails</button> : null}
+                      </div>}
+                    </div>;
+                  })}
+                </div>}
+              </section>;
+            })}
           </div>
 
           <div className="detail-section" hidden={detailTab !== "tasks"}>
@@ -5383,7 +5428,15 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         .gloria-crm .portfolio-heading { padding-bottom: 1.4rem; border-bottom: 1px solid #e4ebf3; }
         .gloria-crm .portfolio-heading h4, .gloria-crm .portfolio-section-heading h4 { margin: 0 0 0.35rem; }
         .gloria-crm .portfolio-heading p, .gloria-crm .portfolio-section-heading p { margin: 0; color: #647a91; line-height: 1.5; }
-        .gloria-crm .portfolio-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 0.65rem; margin-top: 1.25rem; }
+        .gloria-crm .portfolio-intro { align-self: stretch; display: flex; flex-direction: column; }
+        .gloria-crm .portfolio-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 0.65rem; margin-top: auto; padding-top: 1.25rem; }
+        .gloria-crm .history-category { margin-top: 1.4rem; padding: 1.15rem; border: 1px solid #e2eaf3; border-radius: 12px; background: #fbfcfe; }
+        .gloria-crm .history-category-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.8rem; }
+        .gloria-crm .history-category-heading h4 { margin: 0; }
+        .gloria-crm .history-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+        .gloria-crm .history-category .activity-timeline { margin-top: 1rem; }
+        .gloria-crm .history-select { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.5rem; }
+        .gloria-crm .history-select input { width: auto; margin: 0; }
         .gloria-crm .portfolio-section { margin-top: 1.4rem; padding: 1.25rem; border: 1px solid #e2eaf3; border-radius: 12px; background: #fbfcfe; }
         .gloria-crm .portfolio-count { flex: 0 0 auto; min-width: 2rem; padding: 0.3rem 0.55rem; border-radius: 999px; background: #e8f0f9; color: #285985; font-size: 0.8rem; font-weight: 700; text-align: center; }
         .gloria-crm .portfolio-section .contacts-table { background: #fff; }

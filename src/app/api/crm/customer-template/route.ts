@@ -20,7 +20,8 @@ const commonHeaders = [
 ];
 
 export async function GET(request: Request) {
-  if (!getSessionUserFromRequest(request)) {
+  const sessionUser = getSessionUserFromRequest(request);
+  if (!sessionUser) {
     return NextResponse.json({ error: "Nicht angemeldet." }, { status: 401 });
   }
 
@@ -48,7 +49,7 @@ export async function GET(request: Request) {
     ["Hinweis", "Beschreibung"],
     ["Kundentyp", `Pflichtfeld. Trage in jeder Kundenzeile „${isCompany ? "Firma" : "Privatkunde"}“ ein.`],
     ["Kundenname", `Pflichtfeld. ${isCompany ? "Firmenname" : "Vor- und Nachname"} des Kunden.`],
-    ["Vertriebseinheit", "Optional: Agentur-Duic oder BarmeniaGothaer."],
+    ["Vertriebseinheit", sessionUser.role === "master" ? "Optional: Agentur-Duic oder BarmeniaGothaer." : "Optional: EIGENE. Kunden werden dem eigenen Benutzer zugeordnet."],
     ["Weitere Telefonnummern", "Mehrere Telefonnummern können durch Semikolon getrennt werden."],
     ...(!isCompany ? [["Geburtsdatum", "Als Text im Format JJJJ-MM-TT eingeben."]] : []),
     ["Telefon und PLZ", "Als Text eingeben, damit führende Nullen erhalten bleiben."],

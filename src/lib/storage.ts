@@ -747,6 +747,17 @@ function appendLeadActivity(lead: Lead, activity: LeadActivity): Lead {
   return { ...lead, activities: next };
 }
 
+export async function deleteLeadActivities(leadId: string, activityIds: string[], userId?: string): Promise<Lead | undefined> {
+  const leads = await readLeads(userId);
+  const lead = leads.find((entry) => entry.id === leadId);
+  const ids = new Set(activityIds);
+  if (!lead || [...ids].some((id) => !lead.activities?.some((entry) => entry.id === id))) return undefined;
+  const remaining = (lead.activities || []).filter((entry) => !ids.has(entry.id));
+  const updatedLead = { ...lead, activities: remaining.length ? remaining : undefined };
+  await writeLeads(leads.map((entry) => entry.id === leadId ? updatedLead : entry), userId);
+  return updatedLead;
+}
+
 function normalizeLeadTasks(tasks: Lead["tasks"]): Lead["tasks"] {
   if (!tasks?.length) return undefined;
   const next = tasks
@@ -1468,7 +1479,7 @@ export async function getDashboardData(options?: {
 
 export async function importLeadsFromCsv(
   csvText: string,
-  options?: { listId?: string; listName?: string; userId?: string; overrideTopic?: string; lifecycle?: Lead["lifecycle"] },
+  options?: { listId?: string; listName?: string; userId?: string; overrideTopic?: string; lifecycle?: Lead["lifecycle"]; ownSalesUnit?: boolean },
 ) {
   const existing = await readLeads(options?.userId);
   const listId = options?.listId || `list-${Date.now()}`;
@@ -1505,7 +1516,7 @@ export async function importLeadsFromCsv(
     const rawOwnerFromRow = lookup("customerOwner");
     const ownerFromRow = normalizeCustomerOwner(rawOwnerFromRow);
     const ownerFromList = normalizeCustomerOwner(listName);
-    const customerOwner = ownerFromRow || ownerFromList;
+    const customerOwner = options?.ownSalesUnit ? undefined : ownerFromRow || ownerFromList;
     const customerKind = normalizeCustomerKind(lookup("customerKind"));
     const customerName = company || (customerKind === "privat" ? contactName : "");
     if (options?.lifecycle === "customer") {
@@ -1515,7 +1526,7 @@ export async function importLeadsFromCsv(
       if (!customerName) {
         throw new Error(`Zeile ${index + 2}: Bitte einen Firmen- oder Kundennamen eintragen.`);
       }
-      if (rawOwnerFromRow && !ownerFromRow) {
+      if (rawOwnerFromRow && (options?.ownSalesUnit ? rawOwnerFromRow.toUpperCase() !== "EIGENE" : !ownerFromRow)) {
         throw new Error(`Zeile ${index + 2}: Vertriebseinheit ist ungültig.`);
       }
     }
