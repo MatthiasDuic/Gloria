@@ -39,6 +39,8 @@ before(async () => {
     { ...base, id: "lead-a", userId: "alice", company: "A GmbH", productDetails: [{ id: "p1", category: "x", label: "P", createdAt: "2026-01-01" }], offers: [{ id: "o1", category: "x", label: "O", status: "open", createdAt: "2026-01-01" }] },
     { ...base, id: "legacy", company: "Alt GmbH", products: ["Hausrat"] },
     { ...base, id: "lead-c", userId: "alice", company: "C", products: ["Alt-String"], productDetails: [{ id: "old1", category: "x", label: "Alt", documentName: "alt.pdf", documentUrl: "https://example.invalid/alt.pdf", createdAt: "2020-01-01" }] },
+    { ...base, id: "legacy-product", userId: "alice", company: "D", products: ["Hausrat"] },
+    { ...base, id: "legacy-offer", userId: "alice", company: "E", productDetails: [{ id: "application", category: "KFZ", label: "Auto", applicationStatus: "interested", createdAt: "2020-01-01" }] },
     { ...base, id: "lead-b", userId: "bob", company: "B GmbH", productDetails: [{ id: "pb", category: "x", label: "P", createdAt: "2026-01-01" }] },
   ]));
   cleanup = await import("./crm-documents.ts");
@@ -123,6 +125,27 @@ test("legacy leads and products", async () => {
   assert.equal((await handle(upload("lead-c", "product", "old1", pdf, "neu.pdf"), alice)).status, 200);
   assert.equal((await handle(new Request(query("lead-c", "product", "old1")), alice)).status, 200);
   assert.equal((await handle(new Request(query("lead-c", "product", "old1")), bob)).status, 404);
+});
+
+test("legacy products and offers can be persisted before attaching a PDF", async () => {
+  const storage = await import("./storage.ts");
+  const { migrateLegacyLeadOffer } = await import("./crm-helpers.ts");
+  const { POST } = await import("../app/api/campaigns/lists/route");
+  const { createSessionToken, SESSION_COOKIE_NAME } = await import("./session");
+  const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken(alice)}`;
+  const save = (leadId: string, updates: object) => POST(new Request("http://localhost/api/campaigns/lists", {
+    method: "POST", headers: { cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "update_lead_details", leadId, updates }),
+  }));
+  const product = { id: "legacy-product-legacy-product-0", category: "Hausrat", label: "Hausrat", createdAt: new Date(0).toISOString() };
+  assert.equal((await save("legacy-product", { productDetails: [product], products: [product.label] })).status, 200);
+  assert.equal((await handle(upload("legacy-product", "product", product.id, pdf), alice)).status, 200);
+
+  const lead = await storage.getLeadById("legacy-offer", "alice");
+  assert.ok(lead?.productDetails?.[0]);
+  const offer = migrateLegacyLeadOffer(lead.productDetails[0]);
+  assert.equal((await save("legacy-offer", { offers: [offer] })).status, 200);
+  assert.equal((await handle(upload("legacy-offer", "offer", offer.id, pdf), alice)).status, 200);
 });
 
 test("orphan cleanup is scoped to user and lead", async () => {

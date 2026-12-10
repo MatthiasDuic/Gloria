@@ -1200,12 +1200,15 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     }
   }, [selectedLead]);
 
-  function openDocument(kind: "product" | "offer", itemId: string, label: string) {
+  async function openDocument(kind: "product" | "offer", itemId: string, label: string) {
     if (!selectedLead) return;
     const savedItems = kind === "product" ? selectedLead.productDetails : selectedLead.offers;
     if (!savedItems?.some((item) => item.id === itemId)) {
-      setNotice(`✗ Bitte ${kind === "product" ? "Produkte" : "Angebote"} zuerst speichern, bevor Sie eine PDF hochladen.`);
-      return;
+      const updates = kind === "product"
+        ? { productDetails: productDrafts, products: productDrafts.map((product) => product.label) }
+        : { offers: offerDrafts };
+      const saved = await updateSelectedLead(updates, kind === "product" ? "Produkt übernommen" : "Angebot übernommen");
+      if (!saved) return;
     }
     setDocumentInfo(null);
     setDocumentFile(null);
@@ -1444,13 +1447,6 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     }
   }, [crmSyncPendingRequest, leadDetailsDraft, selectedLead]);
 
-  const handleSaveProducts = useCallback(() => {
-    void updateSelectedLead({
-      productDetails: productDrafts,
-      products: productDrafts.map((product) => product.label),
-    }, "Produkte gespeichert");
-  }, [productDrafts, updateSelectedLead]);
-
   const handleAddProduct = useCallback(() => {
     const category = newProductDraft.category.trim();
     const label = newProductDraft.label.trim();
@@ -1490,15 +1486,6 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     }, "Produkt hinzugefügt");
     setNewProductDraft(EMPTY_PRODUCT_DRAFT);
   }, [newProductDraft, productDrafts, updateSelectedLead]);
-
-  const handleSaveOffers = useCallback(() => {
-    const validationError = validateLeadOffers(offerDrafts);
-    if (validationError) {
-      setNotice(`✗ ${validationError}`);
-      return;
-    }
-    void updateSelectedLead({ offers: offerDrafts }, "Angebote gespeichert");
-  }, [offerDrafts, updateSelectedLead]);
 
   const handleAddOffer = useCallback(() => {
     const offer: LeadOfferDetail = {
@@ -3049,10 +3036,6 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           <div className="detail-section" hidden={detailTab !== "products"}>
             <div className="portfolio-heading">
               <div><h4>Produkte &amp; Angebote</h4><p>Verträge und Angebote für diesen Kontakt verwalten.</p></div>
-              <div className="portfolio-actions">
-                <button className="btn" disabled={busy} onClick={() => handleOpenProductModal()}>+ Produkt hinzufügen</button>
-                <button className="btn ghost" disabled={busy} onClick={() => handleOpenOfferModal()}>+ Angebot hinzufügen</button>
-              </div>
               <section className="production-summary" aria-label="Produktion beim Kunden">
                 <div><h4>Produktion beim Kunden</h4><p>Summen der erfassten Ist-Werte aus Produkten und der erwarteten Werte aus policierten Angeboten; nicht erfasste Werte sind nicht enthalten.</p></div>
                 <div className="production-metrics">
@@ -3105,7 +3088,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                             <td>{formatCurrencyEUR(annualContribution)}</td>
                             <td>{product.startDate ? new Date(product.startDate).toLocaleDateString("de-DE") : "–"}</td>
                             <td>{product.endDate ? new Date(product.endDate).toLocaleDateString("de-DE") : "–"}</td>
-                            <td><button className="portfolio-document-button" disabled={busy} onClick={() => openDocument("product", product.id, product.label)}>PDF</button></td>
+                            <td><button className="portfolio-document-button" disabled={busy} onClick={() => void openDocument("product", product.id, product.label)}>PDF</button></td>
                             <td><div className="portfolio-row-actions">
                               <button
                                 className="portfolio-icon-button"
@@ -3131,7 +3114,6 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                   </table>
                 </div>
               )}
-              <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveProducts}>Produkte speichern</button></div>
             </section>
 
             <section className="crm-related-data portfolio-section">
@@ -3183,7 +3165,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                             <td><strong>{statusLabels[offer.status]}</strong></td>
                             <td>{offer.startDate ? new Date(offer.startDate).toLocaleDateString("de-DE") : "–"}</td>
                             <td>{offer.endDate ? new Date(offer.endDate).toLocaleDateString("de-DE") : "–"}</td>
-                            <td><button className="portfolio-document-button" disabled={busy} onClick={() => openDocument("offer", offer.id, offer.label)}>PDF</button></td>
+                            <td><button className="portfolio-document-button" disabled={busy} onClick={() => void openDocument("offer", offer.id, offer.label)}>PDF</button></td>
                             <td><div className="portfolio-row-actions">
                               {!locked && (
                                 <>
@@ -3213,8 +3195,11 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                   </table>
                 </div>
               )}
-              <div className="detail-actions-row"><button className="btn" disabled={busy} onClick={handleSaveOffers}>Angebote speichern</button></div>
             </section>
+            <div className="portfolio-actions">
+              <button className="btn" disabled={busy} onClick={() => handleOpenProductModal()}>+ Produkt hinzufügen</button>
+              <button className="btn ghost" disabled={busy} onClick={() => handleOpenOfferModal()}>+ Angebot hinzufügen</button>
+            </div>
           </div>
 
           <div className="detail-section" hidden={detailTab !== "history"}>
@@ -5398,7 +5383,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         .gloria-crm .portfolio-heading { padding-bottom: 1.4rem; border-bottom: 1px solid #e4ebf3; }
         .gloria-crm .portfolio-heading h4, .gloria-crm .portfolio-section-heading h4 { margin: 0 0 0.35rem; }
         .gloria-crm .portfolio-heading p, .gloria-crm .portfolio-section-heading p { margin: 0; color: #647a91; line-height: 1.5; }
-        .gloria-crm .portfolio-actions { display: flex; flex-wrap: wrap; gap: 0.65rem; }
+        .gloria-crm .portfolio-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 0.65rem; margin-top: 1.25rem; }
         .gloria-crm .portfolio-section { margin-top: 1.4rem; padding: 1.25rem; border: 1px solid #e2eaf3; border-radius: 12px; background: #fbfcfe; }
         .gloria-crm .portfolio-count { flex: 0 0 auto; min-width: 2rem; padding: 0.3rem 0.55rem; border-radius: 999px; background: #e8f0f9; color: #285985; font-size: 0.8rem; font-weight: 700; text-align: center; }
         .gloria-crm .portfolio-section .contacts-table { background: #fff; }
