@@ -49,6 +49,31 @@ async function seed(leads: Lead[]) {
   await writeFile(path.join(fixtureDirectory, "data", "reports.json"), "[]");
 }
 
+test("removing a history activity persists without creating another entry", async () => {
+  const { POST } = await import("../app/api/campaigns/lists/route");
+  const { createSessionToken, SESSION_COOKIE_NAME } = await import("./session");
+  const activities: NonNullable<Lead["activities"]> = [
+    { id: "old", type: "details_updated", message: "Alter Eintrag", createdAt: "2026-01-01T10:00:00Z" },
+    { id: "keep", type: "details_updated", message: "Anderer Eintrag", createdAt: "2026-01-02T10:00:00Z" },
+  ];
+  await seed([{ ...sampleLead, activities }, { ...sampleLead, id: "foreign", userId: "other-user", activities }]);
+  const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken({
+    id: "test-user", username: "test-user", role: "user", realName: "", companyName: "", gesellschaft: "",
+  })}`;
+  const remove = (leadId: string, activityId: string) => POST(new Request("http://localhost/api/campaigns/lists", {
+    method: "POST", headers: { cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "delete_lead_activity", leadId, activityId }),
+  }));
+  assert.equal((await remove("foreign", "old")).status, 404);
+  assert.equal((await remove(sampleLead.id, "missing")).status, 404);
+  assert.equal((await remove(sampleLead.id, "")).status, 400);
+  assert.equal((await remove(sampleLead.id, "old")).status, 200);
+  assert.deepEqual((await storage.getLeadById(sampleLead.id, sampleLead.userId))?.activities?.map((entry) => entry.id), ["keep"]);
+  assert.equal((await remove(sampleLead.id, "keep")).status, 200);
+  assert.equal((await storage.getLeadById(sampleLead.id, sampleLead.userId))?.activities?.length || 0, 0);
+  assert.equal((await storage.getLeadById("foreign", "other-user"))?.activities?.length, 2);
+});
+
 test("repeated final reports do not count one physical call as multiple attempts", async () => {
   await seed([{ ...sampleLead, attempts: 1, status: "angerufen" }]);
   const report = {
@@ -451,6 +476,37 @@ test("customer imports accept private customers and product details, and reject 
     /Zeile 2: Kundentyp muss/,
   );
   assert.equal((await storage.getDashboardData({ userId: "test-user", role: "user" })).leads.length, 1);
+});
+
+test("customer templates provide separate product-free workbooks that can be imported", async () => {
+  const XLSX = await import("xlsx");
+  const { GET } = await import("../app/api/crm/customer-template/route");
+  const { POST } = await import("../app/api/campaigns/import/route");
+  const { createSessionToken, SESSION_COOKIE_NAME } = await import("./session");
+  const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken({
+    id: "test-user", username: "test-user", role: "user", realName: "", companyName: "", gesellschaft: "",
+  })}`;
+  await seed([]);
+  for (const [type, customerType, name] of [["privat", "Privatkunde", "Max Beispiel"], ["firma", "Firma", "Beispiel GmbH"]]) {
+    const response = await GET(new Request(`http://localhost/api/crm/customer-template?type=${type}`, { headers: { cookie } }));
+    assert.equal(response.status, 200);
+    const workbook = XLSX.read(await response.arrayBuffer(), { type: "array" });
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    const headers = XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1 })[0];
+    assert.ok(headers.includes("Kundentyp") && headers.includes("Kundenname"));
+    assert.ok(!headers.some((header) => /produkt|tarif/i.test(header)));
+    assert.equal(headers.includes("Geburtsdatum"), type === "privat");
+    assert.equal(headers.includes("Handelsregisternummer"), type === "firma");
+    XLSX.utils.sheet_add_aoa(sheet, [headers.map((header) => header === "Kundentyp" ? customerType : header === "Kundenname" ? name : "")], { origin: -1 });
+    const bytes = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+    const form = new FormData();
+    form.set("file", new Blob([bytes]), "kunden.xlsx");
+    form.set("lifecycle", "customer");
+    const imported = await POST(new Request("http://localhost/api/campaigns/import", { method: "POST", headers: { cookie }, body: form }));
+    assert.equal(imported.status, 200, await imported.text());
+  }
+  const leads = (await storage.getDashboardData({ userId: "test-user", role: "user" })).leads;
+  assert.deepEqual(leads.map((lead) => [lead.company, lead.customerKind]).sort(), [["Beispiel GmbH", "firma"], ["Max Beispiel", "privat"]]);
 });
 
 test("fresh campaign calls skip confirmed customers even when their call status is new", async () => {
