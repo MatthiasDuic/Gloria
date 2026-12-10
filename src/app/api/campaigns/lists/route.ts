@@ -195,6 +195,13 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "leadId ist erforderlich." }, { status: 400 });
       }
       const updates = { ...(payload.updates || {}) };
+      if (updates.bankDetails !== undefined) {
+        const bank = updates.bankDetails;
+        if (!bank || typeof bank !== "object" || Array.isArray(bank)
+          || !["accountHolder", "iban", "bic", "bankName"].every((key) => typeof bank[key as keyof typeof bank] === "string" && bank[key as keyof typeof bank].length <= 140)) {
+          return NextResponse.json({ error: "Ungültige Bankverbindung." }, { status: 400 });
+        }
+      }
       if (updates.offers !== undefined) {
         const validationError = validateLeadOffers(updates.offers);
         if (validationError) return NextResponse.json({ error: validationError }, { status: 400 });

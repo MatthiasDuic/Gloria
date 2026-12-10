@@ -313,6 +313,8 @@ export function buildLeadProductRecord(input: Partial<LeadProductDetail> & { cat
     expectedCommissionEUR: typeof input.expectedCommissionEUR === "number" && Number.isFinite(input.expectedCommissionEUR)
       ? Math.max(0, input.expectedCommissionEUR)
       : undefined,
+    actualUnits: typeof input.actualUnits === "number" && Number.isFinite(input.actualUnits) ? Math.max(0, input.actualUnits) : undefined,
+    actualCommissionEUR: typeof input.actualCommissionEUR === "number" && Number.isFinite(input.actualCommissionEUR) ? Math.max(0, input.actualCommissionEUR) : undefined,
     notes: input.notes?.trim() || undefined,
     documentName: input.documentName?.trim() || undefined,
     documentUrl: input.documentUrl?.trim() || undefined,
@@ -393,6 +395,20 @@ export function calculateAnnualContribution(premium?: string, paymentMethod?: st
   return Math.round(amount * 100) * frequency.paymentsPerYear / 100;
 }
 
+export function summarizeCustomerProduction(products: LeadProductDetail[], offers: LeadOfferDetail[]) {
+  const sum = (values: Array<number | undefined>) => {
+    const present = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+    return present.length ? present.reduce((total, value) => total + value, 0) : undefined;
+  };
+  const policied = offers.filter((offer) => offer.status === "policied");
+  return {
+    actualUnits: sum(products.map((product) => product.actualUnits)),
+    actualCommission: sum(products.map((product) => product.actualCommissionEUR)),
+    expectedUnits: sum(policied.map((offer) => offer.expectedUnits)),
+    expectedCommission: sum(policied.map((offer) => offer.expectedCommissionEUR)),
+  };
+}
+
 export function validateLeadProducts(input: unknown): string | undefined {
   if (!Array.isArray(input)) return "Die Produktdaten sind ungültig.";
   for (const [index, rawProduct] of input.entries()) {
@@ -412,6 +428,11 @@ export function validateLeadProducts(input: unknown): string | undefined {
     if (product.premium !== undefined && product.premium !== "") {
       const amount = parseEuroAmount(product.premium);
       if (amount === undefined || amount < 0) return `Produkt ${index + 1}: Der Beitrag muss eine gültige nichtnegative Summe sein.`;
+    }
+    for (const [field, value] of [["Absatzeinheiten", product.actualUnits], ["Provision", product.actualCommissionEUR]] as const) {
+      if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0)) {
+        return `Produkt ${index + 1}: ${field} muss eine gültige nichtnegative Zahl sein.`;
+      }
     }
     const startDate = typeof product.startDate === "string" ? product.startDate : "";
     const endDate = typeof product.endDate === "string" ? product.endDate : "";

@@ -817,6 +817,7 @@ export async function updateLeadDetails(
 ): Promise<Lead | undefined> {
   if (!leadId) return undefined;
   const leads = await readLeads(userId);
+  const previousLead = leads.find((lead) => lead.id === leadId);
   let updatedLead: Lead | undefined;
   const nextLeads = leads.map((lead) => {
     if (lead.id !== leadId) return lead;
@@ -890,6 +891,14 @@ export async function updateLeadDetails(
       foundedYear: updates.foundedYear ?? lead.foundedYear,
       employeeCount: updates.employeeCount ?? lead.employeeCount,
       vatId: updates.vatId ?? lead.vatId,
+      bankDetails: updates.bankDetails !== undefined
+        ? [updates.bankDetails.accountHolder, updates.bankDetails.iban, updates.bankDetails.bic, updates.bankDetails.bankName].some((value) => value.trim()) ? {
+          accountHolder: updates.bankDetails.accountHolder.trim(),
+          iban: updates.bankDetails.iban.replace(/\s+/g, "").toUpperCase(),
+          bic: updates.bankDetails.bic.replace(/\s+/g, "").toUpperCase(),
+          bankName: updates.bankDetails.bankName.trim(),
+        } : undefined
+        : lead.bankDetails,
       products: updates.products ?? (productDetails.length ? productDetails.map((product) => product.label) : undefined),
       productDetails: productDetails.length ? productDetails : undefined,
       offers: offers.length ? offers : undefined,
@@ -931,6 +940,7 @@ export async function updateLeadDetails(
       foundedYear: lead.foundedYear,
       employeeCount: lead.employeeCount,
       vatId: lead.vatId,
+      bankDetails: lead.bankDetails,
       products: lead.products,
       productDetails: lead.productDetails,
       offers: lead.offers,
@@ -969,6 +979,7 @@ export async function updateLeadDetails(
       foundedYear: nextLead.foundedYear,
       employeeCount: nextLead.employeeCount,
       vatId: nextLead.vatId,
+      bankDetails: nextLead.bankDetails,
       products: nextLead.products,
       productDetails: nextLead.productDetails,
       offers: nextLead.offers,
@@ -1001,7 +1012,36 @@ export async function updateLeadDetails(
   });
   if (!updatedLead) return undefined;
   await writeLeads(nextLeads, userId);
+  if (updatedLead.userId && previousLead && (updates.productDetails !== undefined || updates.offers !== undefined)) {
+    const remainingProducts = new Set((updatedLead.productDetails || []).map((product) => product.id));
+    const remainingOffers = new Set((updatedLead.offers || []).map((offer) => offer.id));
+    const removed = (previousLead.productDetails || []).some((product) => !remainingProducts.has(product.id))
+      || (previousLead.offers || []).some((offer) => !remainingOffers.has(offer.id));
+    if (removed) {
+      try {
+        const { pruneCrmDocumentsForLead } = await import("./crm-documents");
+        await pruneCrmDocumentsForLead(updatedLead.userId, updatedLead.id, { productIds: remainingProducts, offerIds: remainingOffers });
+      } catch (error) {
+        console.error("Dokumentbereinigung fehlgeschlagen:", error);
+        throw new Error("Die Änderung wurde gespeichert, aber zugehörige Dokumente konnten nicht bereinigt werden.");
+      }
+    }
+  }
   return updatedLead;
+}
+
+async function removeDeletedLeadDocuments(removedLeads: Lead[]) {
+  const owned = removedLeads.filter((lead) => lead.userId);
+  if (!owned.length) return;
+  try {
+    const { deleteCrmDocumentsForLead } = await import("./crm-documents");
+    for (const lead of owned) {
+      if (lead.userId) await deleteCrmDocumentsForLead(lead.userId, lead.id);
+    }
+  } catch (error) {
+    console.error("Dokumentbereinigung fehlgeschlagen:", error);
+    throw new Error("Die Kontakte wurden gelöscht, aber zugehörige Dokumente konnten nicht bereinigt werden.");
+  }
 }
 
 export async function deleteLeads(leadIds: string[], userId?: string): Promise<{ removed: number }> {
@@ -1012,6 +1052,7 @@ export async function deleteLeads(leadIds: string[], userId?: string): Promise<{
   const removed = leads.length - nextLeads.length;
   if (removed > 0) {
     await writeLeads(nextLeads, userId);
+    await removeDeletedLeadDocuments(leads.filter((lead) => uniqueIds.has(lead.id)));
   }
   return { removed };
 }
@@ -1682,7 +1723,12 @@ export function buildLeadCallContext(lead: Lead): string {
     ["Mitarbeiterzahl", lead.employeeCount],
     ["Umsatzsteuer-ID", lead.vatId],
     ["Produkte", lead.products],
-    ["Produktdetails", lead.productDetails],
+    ["Produktdetails", lead.productDetails?.map((product) => {
+      const details = { ...product };
+      delete details.actualUnits;
+      delete details.actualCommissionEUR;
+      return details;
+    })],
     ["Zugehörigkeiten", lead.affiliations],
     ["E-Mail-Verlauf", lead.emailHistory],
     ["Gespeicherte Notizen", lead.notes],
@@ -2671,6 +2717,7 @@ export async function deleteCampaignList(listId: string, userId?: string): Promi
     writeLeads(nextLeads, userId),
     writeCampaignState(nextState, userId),
   ]);
+  if (removedLeads) await removeDeletedLeadDocuments(leads.filter((lead) => isInList(lead) && !isLeadCustomer(lead)));
 
   return { removedLeads };
 }
@@ -2708,6 +2755,7 @@ export async function deleteFirmList(listId: string, userId: string): Promise<{ 
     writeLeads(nextLeads, userId),
     writeCampaignState(nextState, userId),
   ]);
+  if (removedLeads) await removeDeletedLeadDocuments(leads.filter((lead) => isInList(lead) && !isLeadCustomer(lead)));
 
   return { removedLeads };
 }

@@ -49,6 +49,35 @@ async function seed(leads: Lead[]) {
   await writeFile(path.join(fixtureDirectory, "data", "reports.json"), "[]");
 }
 
+test("bank details persist, can be cleared, and remain isolated by user", async () => {
+  const { POST } = await import("../app/api/campaigns/lists/route");
+  const { createSessionToken, SESSION_COOKIE_NAME } = await import("./session");
+  await seed([sampleLead, { ...sampleLead, id: "foreign", userId: "other-user" }]);
+  const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken({
+    id: "test-user", username: "test-user", role: "user", realName: "", companyName: "", gesellschaft: "",
+  })}`;
+  const save = (leadId: string, bankDetails: object) => POST(new Request("http://localhost/api/campaigns/lists", {
+    method: "POST", headers: { cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "update_lead_details", leadId, updates: { bankDetails } }),
+  }));
+  const details = { accountHolder: " Test ", iban: "de00 1234", bic: "abc def", bankName: " Bank " };
+  assert.equal((await save("foreign", details)).status, 404);
+  assert.equal((await save(sampleLead.id, { iban: 42 })).status, 400);
+  assert.equal((await save(sampleLead.id, details)).status, 200);
+  assert.deepEqual((await storage.getLeadById(sampleLead.id, sampleLead.userId))?.bankDetails, {
+    accountHolder: "Test", iban: "DE001234", bic: "ABCDEF", bankName: "Bank",
+  });
+  assert.equal((await storage.getLeadById("foreign", "other-user"))?.bankDetails, undefined);
+  const saved = await storage.getLeadById(sampleLead.id, sampleLead.userId);
+  const context = storage.buildLeadCallContext({
+    ...saved!,
+    productDetails: [{ id: "p", category: "KFZ", label: "Auto", actualUnits: 789, actualCommissionEUR: 654, createdAt: "" }],
+  });
+  assert.doesNotMatch(context, /DE001234|ABCDEF|actualUnits|actualCommissionEUR/);
+  assert.equal((await save(sampleLead.id, { accountHolder: "", iban: "", bic: "", bankName: "" })).status, 200);
+  assert.equal((await storage.getLeadById(sampleLead.id, sampleLead.userId))?.bankDetails, undefined);
+});
+
 test("removing a history activity persists without creating another entry", async () => {
   const { POST } = await import("../app/api/campaigns/lists/route");
   const { createSessionToken, SESSION_COOKIE_NAME } = await import("./session");
@@ -285,12 +314,18 @@ test("policied offers are added to existing products once and remain in the offe
   assert.ok(lead?.offers?.[0].convertedProductId);
 
   await storage.updateLeadDetails(sampleLead.id, {
+    productDetails: lead?.productDetails?.map((product, index) => index === 1
+      ? { ...product, actualUnits: 1.5, actualCommissionEUR: 275.5 } : product),
+  }, sampleLead.userId);
+  await storage.updateLeadDetails(sampleLead.id, {
     offers: [{ ...offer, status: "accepted" }],
   }, sampleLead.userId);
   lead = await storage.getLeadById(sampleLead.id, sampleLead.userId);
   assert.equal(lead?.productDetails?.length, 2);
   assert.equal(lead?.offers?.length, 1);
   assert.equal(lead?.offers?.[0].status, "policied");
+  assert.equal(lead?.productDetails?.[1].actualUnits, 1.5);
+  assert.equal(lead?.productDetails?.[1].actualCommissionEUR, 275.5);
 });
 
 test("legacy applications move into offers without losing products or commission forecasts", async () => {

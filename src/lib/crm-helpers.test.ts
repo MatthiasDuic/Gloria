@@ -6,6 +6,7 @@ import {
   buildUnifiedCalendarEntries,
   buildLeadProductRecord,
   calculateAnnualContribution,
+  summarizeCustomerProduction,
   getLeadCustomerKindFormConfig,
   getCrmWorkspaceLeads,
   getCompanyContactPersons,
@@ -24,6 +25,22 @@ import {
 } from "./crm-helpers.ts";
 import type { CallReport, DashboardData, Lead } from "./types";
 import { CALENDAR_VIEWS, formatCalendarPeriod, getCalendarDays, getCalendarEntryColor, moveCalendarDate, saveCalendarCallback } from "./calendar-view";
+
+test("customer production separates actual product values from policied offer forecasts", () => {
+  const product = buildLeadProductRecord({ category: "KFZ", label: "Auto", actualUnits: 1.5, actualCommissionEUR: 100 });
+  const offers = [
+    { id: "p", category: "KFZ", label: "Auto", status: "policied" as const, expectedUnits: 2, expectedCommissionEUR: 300, createdAt: "" },
+    { id: "o", category: "KFZ", label: "Offen", status: "open" as const, expectedUnits: 10, expectedCommissionEUR: 900, createdAt: "" },
+  ];
+  assert.deepEqual(summarizeCustomerProduction([product], offers), {
+    actualUnits: 1.5, actualCommission: 100, expectedUnits: 2, expectedCommission: 300,
+  });
+  assert.deepEqual(summarizeCustomerProduction([], []), {
+    actualUnits: undefined, actualCommission: undefined, expectedUnits: undefined, expectedCommission: undefined,
+  });
+  assert.match(validateLeadProducts([{ ...product, actualUnits: -1 }]) || "", /Absatzeinheiten/);
+  assert.equal(buildLeadProductRecord({ ...product, actualUnits: 0 }).actualUnits, 0);
+});
 
 test("CRM column sorting uses German natural order, numeric counts and empty values last in both directions", () => {
   const sort = (values: Array<string | number | undefined>, direction: "asc" | "desc") =>

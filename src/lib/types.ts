@@ -121,6 +121,8 @@ export interface LeadProductDetail {
   applicationStatus?: "interested" | "application_submitted" | "active" | "rejected";
   expectedUnits?: number;
   expectedCommissionEUR?: number;
+  actualUnits?: number;
+  actualCommissionEUR?: number;
   notes?: string;
   documentName?: string;
   documentUrl?: string;
@@ -143,6 +145,13 @@ export interface LeadOfferDetail {
   status: LeadOfferStatus;
   convertedProductId?: string;
   createdAt: string;
+}
+
+export interface LeadBankDetails {
+  accountHolder: string;
+  iban: string;
+  bic: string;
+  bankName: string;
 }
 
 export interface Lead {
@@ -178,6 +187,7 @@ export interface Lead {
   foundedYear?: number;
   employeeCount?: number;
   vatId?: string;
+  bankDetails?: LeadBankDetails;
   products?: string[];
   productDetails?: LeadProductDetail[];
   offers?: LeadOfferDetail[];

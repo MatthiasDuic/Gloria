@@ -5,7 +5,7 @@ import GloriaAppShell, { type GloriaAppView } from "@/components/GloriaAppShell"
 import type { CrmSavedView, CrmUiPreferences, DashboardData, Lead, LeadOfferDetail, LeadProductDetail, TopicPolicyConfig, Topic } from "@/lib/types";
 import { TOPICS } from "@/lib/types";
 import topicPolicyDefaults from "../../data/topic-policies.json";
-import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, calculateAnnualContribution, getCompanyContactPersons, getCallSource, getCallWorkspaceData, getCrmWorkspaceLeads, isCrmFirmListLead, isLeadCustomer, isLegacyLeadOfferProduct, migrateLegacyLeadOffer, parseEuroAmount, PAYMENT_FREQUENCIES, validateLeadOffers, type CampaignContactSelection, type CrmCalendarEntry, type CrmCampaignTab, type CrmWorkspace } from "@/lib/crm-helpers";
+import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, calculateAnnualContribution, getCompanyContactPersons, getCallSource, getCallWorkspaceData, getCrmWorkspaceLeads, isCrmFirmListLead, isLeadCustomer, isLegacyLeadOfferProduct, migrateLegacyLeadOffer, parseEuroAmount, PAYMENT_FREQUENCIES, summarizeCustomerProduction, validateLeadOffers, type CampaignContactSelection, type CrmCalendarEntry, type CrmCampaignTab, type CrmWorkspace } from "@/lib/crm-helpers";
 import { parseReportTranscriptFallback } from "@/lib/transcript-utils";
 import { saveCalendarCallback } from "@/lib/calendar-view";
 import { MAX_CONCURRENT_OUTBOUND_CALLS } from "@/lib/outbound-call-queue-constants";
@@ -23,6 +23,8 @@ const PRODUCT_CATEGORIES = [
   { value: "Tier", icon: "🐾" },
   { value: "Energie", icon: "⚡" },
 ] as const;
+
+const EMPTY_PRODUCT_DRAFT = { category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "", insurer: "", notes: "", actualUnits: "", actualCommissionEUR: "" };
 
 const SAMPLE_CSV = `company,contactName,phone,email,topic,note,nextCallAt
 Musterbau GmbH,Herr Neumann,+49 2339 555100,neumann@musterbau.de,betriebliche Krankenversicherung,120 Mitarbeitende; Recruiting Thema,
@@ -181,6 +183,7 @@ type LeadDetailsDraft = Pick<Lead, "company" | "contactName" | "phone" | "direct
   foundedYear: string;
   employeeCount: string;
   vatId?: string;
+  bankDetails: NonNullable<Lead["bankDetails"]>;
 };
 
 // ============================================================================
@@ -420,7 +423,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   const [crmSyncing, setCrmSyncing] = useState(false);
   const [productDrafts, setProductDrafts] = useState<LeadProductDetail[]>([]);
   const [offerDrafts, setOfferDrafts] = useState<LeadOfferDetail[]>([]);
-  const [newProductDraft, setNewProductDraft] = useState({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "", insurer: "", notes: "" });
+  const [newProductDraft, setNewProductDraft] = useState(EMPTY_PRODUCT_DRAFT);
   const [newOfferDraft, setNewOfferDraft] = useState({
     category: "", label: "", premium: "", paymentMethod: "monatlich", valuationSum: "",
     expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "",
@@ -430,6 +433,11 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   const [showOfferModal, setShowOfferModal] = useState(false);
   const [editingProductIndex, setEditingProductIndex] = useState<number | null>(null);
   const [editingOfferIndex, setEditingOfferIndex] = useState<number | null>(null);
+  const [documentTarget, setDocumentTarget] = useState<{ leadId: string; kind: "product" | "offer"; itemId: string; label: string } | null>(null);
+  const [documentInfo, setDocumentInfo] = useState<{ exists: boolean; fileName?: string } | null>(null);
+  const [documentFile, setDocumentFile] = useState<File | null>(null);
+  const [documentError, setDocumentError] = useState("");
+  const [documentBusy, setDocumentBusy] = useState(false);
   const [leadTaskAssignee, setLeadTaskAssignee] = useState<"user" | "gloria">("user");
   const [leadTaskTitleDraft, setLeadTaskTitleDraft] = useState("");
   const [leadTaskDueAtDraft, setLeadTaskDueAtDraft] = useState("");
@@ -1169,7 +1177,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   }, [pendingNoteRequest, selectedLead]);
 
   const updateSelectedLead = useCallback(async (updates: Partial<Lead>, successMessage: string) => {
-    if (!selectedLead) return;
+    if (!selectedLead) return false;
     setBusy(true);
     try {
       const res = await fetch("/api/campaigns/lists", {
@@ -1183,12 +1191,86 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       setData((current) => ({ ...current, leads: current.leads.map((lead) => lead.id === payload.lead!.id ? payload.lead! : lead) }));
       setSelectedLead(payload.lead);
       setNotice(`✓ ${successMessage}`);
+      return true;
     } catch (error) {
       setNotice(`✗ Fehler: ${error instanceof Error ? error.message : "Unbekannt"}`);
+      return false;
     } finally {
       setBusy(false);
     }
   }, [selectedLead]);
+
+  function openDocument(kind: "product" | "offer", itemId: string, label: string) {
+    if (!selectedLead) return;
+    const savedItems = kind === "product" ? selectedLead.productDetails : selectedLead.offers;
+    if (!savedItems?.some((item) => item.id === itemId)) {
+      setNotice(`✗ Bitte ${kind === "product" ? "Produkte" : "Angebote"} zuerst speichern, bevor Sie eine PDF hochladen.`);
+      return;
+    }
+    setDocumentInfo(null);
+    setDocumentFile(null);
+    setDocumentError("");
+    setDocumentTarget({ leadId: selectedLead.id, kind, itemId, label });
+  }
+
+  useEffect(() => {
+    if (!documentTarget) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ leadId: documentTarget.leadId, kind: documentTarget.kind, itemId: documentTarget.itemId, metadata: "1" });
+    fetch(`/api/crm/document?${params}`, { credentials: "include", cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        const payload = await response.json() as { exists?: boolean; fileName?: string; error?: string };
+        if (!response.ok || typeof payload.exists !== "boolean") throw new Error(payload.error || "Dokumentstatus konnte nicht geladen werden.");
+        if (!controller.signal.aborted) setDocumentInfo({ exists: payload.exists, fileName: payload.fileName });
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setDocumentError(error instanceof Error ? error.message : "Dokumentstatus konnte nicht geladen werden.");
+      });
+    return () => controller.abort();
+  }, [documentTarget]);
+
+  async function saveDocument() {
+    if (!documentTarget || !documentFile) return;
+    setDocumentBusy(true);
+    setDocumentError("");
+    try {
+      const form = new FormData();
+      form.set("leadId", documentTarget.leadId);
+      form.set("kind", documentTarget.kind);
+      form.set("itemId", documentTarget.itemId);
+      form.set("file", documentFile);
+      const response = await fetch("/api/crm/document", { method: "POST", credentials: "include", body: form });
+      const payload = await response.json() as { exists?: boolean; fileName?: string; error?: string };
+      if (!response.ok || !payload.exists) throw new Error(payload.error || "PDF konnte nicht gespeichert werden.");
+      setDocumentInfo({ exists: true, fileName: payload.fileName });
+      setDocumentFile(null);
+      setNotice("✓ PDF gespeichert.");
+    } catch (error) {
+      setDocumentError(error instanceof Error ? error.message : "PDF konnte nicht gespeichert werden.");
+    } finally {
+      setDocumentBusy(false);
+    }
+  }
+
+  async function deleteDocument() {
+    if (!documentTarget || !confirm("Diese PDF unwiderruflich löschen?")) return;
+    setDocumentBusy(true);
+    setDocumentError("");
+    try {
+      const response = await fetch("/api/crm/document", {
+        method: "DELETE", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadId: documentTarget.leadId, kind: documentTarget.kind, itemId: documentTarget.itemId }),
+      });
+      const payload = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(payload.error || "PDF konnte nicht gelöscht werden.");
+      setDocumentInfo({ exists: false });
+      setNotice("✓ PDF gelöscht.");
+    } catch (error) {
+      setDocumentError(error instanceof Error ? error.message : "PDF konnte nicht gelöscht werden.");
+    } finally {
+      setDocumentBusy(false);
+    }
+  }
 
   const deleteLeadActivity = useCallback(async (activityId: string) => {
     if (!selectedLead || !confirm("Diesen Historieneintrag unwiderruflich löschen?")) return;
@@ -1406,7 +1488,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       productDetails: nextProducts,
       products: nextProducts.map((entry) => entry.label),
     }, "Produkt hinzugefügt");
-    setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "", insurer: "", notes: "" });
+    setNewProductDraft(EMPTY_PRODUCT_DRAFT);
   }, [newProductDraft, productDrafts, updateSelectedLead]);
 
   const handleSaveOffers = useCallback(() => {
@@ -1461,10 +1543,12 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         endDate: product.endDate || "",
         insurer: product.insurer || "",
         notes: product.notes || "",
+        actualUnits: product.actualUnits === undefined ? "" : String(product.actualUnits),
+        actualCommissionEUR: product.actualCommissionEUR === undefined ? "" : String(product.actualCommissionEUR),
       });
     } else {
       setEditingProductIndex(null);
-      setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "", insurer: "", notes: "" });
+      setNewProductDraft(EMPTY_PRODUCT_DRAFT);
     }
     setShowProductModal(true);
   }, [productDrafts]);
@@ -1472,10 +1556,10 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
   const handleCloseProductModal = useCallback(() => {
     setShowProductModal(false);
     setEditingProductIndex(null);
-    setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "", insurer: "", notes: "" });
+    setNewProductDraft(EMPTY_PRODUCT_DRAFT);
   }, []);
 
-  const handleSaveProductModal = useCallback(() => {
+  const handleSaveProductModal = useCallback(async () => {
     const category = newProductDraft.category.trim();
     const label = newProductDraft.label.trim();
     const premium = newProductDraft.premium.trim();
@@ -1493,6 +1577,14 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       return;
     }
 
+    const actualUnits = parseEuroAmount(newProductDraft.actualUnits);
+    const actualCommissionEUR = parseEuroAmount(newProductDraft.actualCommissionEUR);
+    if ((newProductDraft.actualUnits.trim() && (actualUnits === undefined || actualUnits < 0))
+      || (newProductDraft.actualCommissionEUR.trim() && (actualCommissionEUR === undefined || actualCommissionEUR < 0))) {
+      setNotice("✗ Absatzeinheiten und Provision müssen gültige nichtnegative Zahlen sein.");
+      return;
+    }
+
     const product: LeadProductDetail = {
       ...(editingProductIndex !== null ? productDrafts[editingProductIndex] : {}),
       id: editingProductIndex !== null ? productDrafts[editingProductIndex].id : `product-${Date.now()}`,
@@ -1505,6 +1597,8 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       endDate: newProductDraft.endDate || undefined,
       insurer: newProductDraft.insurer.trim() || undefined,
       notes: newProductDraft.notes.trim() || undefined,
+      actualUnits,
+      actualCommissionEUR,
       applicationStatus: editingProductIndex !== null ? productDrafts[editingProductIndex].applicationStatus : "active",
       createdAt: editingProductIndex !== null ? productDrafts[editingProductIndex].createdAt : new Date().toISOString(),
     };
@@ -1515,17 +1609,16 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       nextProducts = [...productDrafts, product];
     }
 
-    setProductDrafts(nextProducts);
-    void updateSelectedLead({
+    const saved = await updateSelectedLead({
       productDetails: nextProducts,
       products: nextProducts.map((entry) => entry.label),
     }, editingProductIndex !== null ? "Produkt bearbeitet" : "Produkt hinzugefügt");
-    handleCloseProductModal();
+    if (saved) handleCloseProductModal();
   }, [newProductDraft, productDrafts, editingProductIndex, updateSelectedLead, handleCloseProductModal]);
 
   const handleDeleteProduct = useCallback((index: number) => {
+    if (!confirm("Produkt und gegebenenfalls zugehörige PDF unwiderruflich löschen?")) return;
     const nextProducts = productDrafts.filter((_, i) => i !== index);
-    setProductDrafts(nextProducts);
     void updateSelectedLead({
       productDetails: nextProducts,
       products: nextProducts.map((entry) => entry.label),
@@ -1567,7 +1660,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     });
   }, []);
 
-  const handleSaveOfferModal = useCallback(() => {
+  const handleSaveOfferModal = useCallback(async () => {
     const category = newOfferDraft.category.trim();
     const label = newOfferDraft.label.trim();
     if (!category || !label) {
@@ -1604,14 +1697,13 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       return;
     }
 
-    setOfferDrafts(nextOffers);
-    void updateSelectedLead({ offers: nextOffers }, editingOfferIndex !== null ? "Angebot bearbeitet" : "Angebot hinzugefügt");
-    handleCloseOfferModal();
+    const saved = await updateSelectedLead({ offers: nextOffers }, editingOfferIndex !== null ? "Angebot bearbeitet" : "Angebot hinzugefügt");
+    if (saved) handleCloseOfferModal();
   }, [newOfferDraft, offerDrafts, editingOfferIndex, updateSelectedLead, handleCloseOfferModal]);
 
   const handleDeleteOffer = useCallback((index: number) => {
+    if (!confirm("Angebot und gegebenenfalls zugehörige PDF unwiderruflich löschen?")) return;
     const nextOffers = offerDrafts.filter((_, i) => i !== index);
-    setOfferDrafts(nextOffers);
     void updateSelectedLead({ offers: nextOffers }, "Angebot entfernt");
   }, [offerDrafts, updateSelectedLead]);
 
@@ -2200,6 +2292,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
       foundedYear: selectedLead.foundedYear === undefined ? "" : String(selectedLead.foundedYear),
       employeeCount: selectedLead.employeeCount === undefined ? "" : String(selectedLead.employeeCount),
       vatId: selectedLead.vatId || "",
+      bankDetails: selectedLead.bankDetails || { accountHolder: "", iban: "", bic: "", bankName: "" },
       customerKind: selectedLead.customerKind,
       customerOwner: selectedLead.customerOwner,
     } : null);
@@ -2220,7 +2313,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         .map(migrateLegacyLeadOffer)
         .filter((offer) => !currentOfferIds.has(offer.id)),
     ]);
-    setNewProductDraft({ category: "", label: "", contractNumber: "", premium: "", paymentMethod: "monatlich", startDate: "", endDate: "", insurer: "", notes: "" });
+    setNewProductDraft(EMPTY_PRODUCT_DRAFT);
     setNewOfferDraft({
       category: "", label: "", premium: "", paymentMethod: "monatlich", valuationSum: "",
       expectedUnits: "", expectedCommissionEUR: "", startDate: "", endDate: "", status: "open",
@@ -2777,6 +2870,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     const crmCalls = getCrmRecords(companyData.calls);
     const crmEmails = getCrmRecords(companyData.emails);
     const crmDocuments = getCrmRecords(companyData.documents);
+    const production = summarizeCustomerProduction(productDrafts, offerDrafts);
     return (
       <div ref={contactPanelRef} className="contact-detail-panel full-page-detail" role="dialog" aria-modal="true" tabIndex={-1} aria-label={`Kontaktakte ${selectedLead.contactName || selectedLead.company}`}>
         <div className="detail-header">
@@ -2815,7 +2909,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
             <h4>{isPrivateCustomer ? "Persönliche Stammdaten bearbeiten" : "Kundenstammdaten bearbeiten"}</h4>
             {leadDetailsDraft ? (
               <>
-                <div className="add-customer-grid">
+                <fieldset className="master-data-group"><legend>Allgemeine Angaben</legend><div className="add-customer-grid">
                       {isLeadCustomer(selectedLead) ? <label>Kundentyp<select className="input" value={leadDetailsDraft.customerKind || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? {
                         ...current,
                         customerKind: event.target.value as Lead["customerKind"],
@@ -2829,27 +2923,37 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                         contactName: current.customerKind === "privat" ? event.target.value : current.contactName,
                       } : current)} /></label>
                       {!isPrivateCustomer ? <label>Namen bearbeiten (mit / trennen)<input className="input" placeholder="Mehrere Namen mit / trennen" value={leadDetailsDraft.contactName} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, contactName: event.target.value } : current)} /></label> : null}
+                      {isPrivateCustomer || getCompanyContactPersons(selectedLead).length <= 1 || selectedLead.listId?.startsWith("crm-run-") ? <label>{isPrivateCustomer ? "Geburtsdatum" : "Geburtsdatum des Anrufziels"}<input className="input" type="date" value={leadDetailsDraft.birthDate || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, birthDate: event.target.value } : current)} /></label> : null}
+                      <label>Vertriebseinheit<select className="input" value={leadDetailsDraft.customerOwner || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, customerOwner: (event.target.value || undefined) as Lead["customerOwner"] } : current)}>
+                        <option value="">Vertriebseinheit</option><option value="Agentur-Duic">Agentur-Duic</option><option value="BarmeniaGothaer">BarmeniaGothaer</option>
+                      </select></label>
+                </div></fieldset>
+                <fieldset className="master-data-group"><legend>Kontakt</legend><div className="add-customer-grid">
                       <label>Telefon<input className="input" type="tel" value={leadDetailsDraft.phone} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, phone: event.target.value } : current)} /></label>
                       <label>Direktwahl / Mobil<input className="input" type="tel" value={leadDetailsDraft.directDial || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, directDial: event.target.value } : current)} /></label>
                       <label>E-Mail<input className="input" type="email" value={leadDetailsDraft.email || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, email: event.target.value } : current)} /></label>
                       {!isPrivateCustomer ? <label>Website<input className="input" type="url" value={leadDetailsDraft.website || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, website: event.target.value } : current)} /></label> : null}
-                      {!isPrivateCustomer ? <label>Branche<input className="input" value={leadDetailsDraft.industry || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, industry: event.target.value } : current)} /></label> : null}
+                </div></fieldset>
+                <fieldset className="master-data-group"><legend>Adresse</legend><div className="add-customer-grid">
                       <label>Straße und Hausnummer<input className="input" value={leadDetailsDraft.addressStreet || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, addressStreet: event.target.value } : current)} /></label>
                       <label>PLZ<input className="input" value={leadDetailsDraft.addressPostalCode || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, addressPostalCode: event.target.value } : current)} /></label>
                       <label>Ort<input className="input" value={leadDetailsDraft.addressCity || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, addressCity: event.target.value } : current)} /></label>
                       <label>Land<input className="input" value={leadDetailsDraft.addressCountry || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, addressCountry: event.target.value } : current)} /></label>
-                      {isPrivateCustomer || getCompanyContactPersons(selectedLead).length <= 1 || selectedLead.listId?.startsWith("crm-run-") ? <label>{isPrivateCustomer ? "Geburtsdatum" : "Geburtsdatum des Anrufziels"}<input className="input" type="date" value={leadDetailsDraft.birthDate || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, birthDate: event.target.value } : current)} /></label> : null}
-                      {!isPrivateCustomer ? <>
+                </div></fieldset>
+                      {!isPrivateCustomer ? <fieldset className="master-data-group"><legend>Unternehmensdaten</legend><div className="add-customer-grid">
+                        <label>Branche<input className="input" value={leadDetailsDraft.industry || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, industry: event.target.value } : current)} /></label>
                         <label>Handelsregisternummer<input className="input" value={leadDetailsDraft.registryNumber || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, registryNumber: event.target.value } : current)} /></label>
                         <label>Registergericht<input className="input" value={leadDetailsDraft.registryCourt || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, registryCourt: event.target.value } : current)} /></label>
                         <label>Gründungsjahr<input className="input" type="number" min="1" step="1" value={leadDetailsDraft.foundedYear} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, foundedYear: event.target.value } : current)} /></label>
                         <label>Mitarbeiterzahl<input className="input" type="number" min="0" step="1" value={leadDetailsDraft.employeeCount} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, employeeCount: event.target.value } : current)} /></label>
                         <label>Umsatzsteuer-ID<input className="input" value={leadDetailsDraft.vatId || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, vatId: event.target.value } : current)} /></label>
-                      </> : null}
-                      <label>Vertriebseinheit<select className="input" value={leadDetailsDraft.customerOwner || ""} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, customerOwner: (event.target.value || undefined) as Lead["customerOwner"] } : current)}>
-                        <option value="">Vertriebseinheit</option><option value="Agentur-Duic">Agentur-Duic</option><option value="BarmeniaGothaer">BarmeniaGothaer</option>
-                      </select></label>
-                </div>
+                      </div></fieldset> : null}
+                <fieldset className="master-data-group"><legend>Bankverbindung</legend><div className="add-customer-grid">
+                  <label>Kontoinhaber<input className="input" autoComplete="off" maxLength={140} value={leadDetailsDraft.bankDetails.accountHolder} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, bankDetails: { ...current.bankDetails, accountHolder: event.target.value } } : current)} /></label>
+                  <label>Bank<input className="input" autoComplete="off" maxLength={140} value={leadDetailsDraft.bankDetails.bankName} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, bankDetails: { ...current.bankDetails, bankName: event.target.value } } : current)} /></label>
+                  <label>IBAN<input className="input" autoComplete="off" maxLength={140} value={leadDetailsDraft.bankDetails.iban} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, bankDetails: { ...current.bankDetails, iban: event.target.value } } : current)} /></label>
+                  <label>BIC<input className="input" autoComplete="off" maxLength={140} value={leadDetailsDraft.bankDetails.bic} onChange={(event) => setLeadDetailsDraft((current) => current ? { ...current, bankDetails: { ...current.bankDetails, bic: event.target.value } } : current)} /></label>
+                </div></fieldset>
                 <div className="detail-actions-row">
                   <button className="btn" disabled={busy} onClick={saveLeadStammdaten}>Stammdaten speichern</button>
                   {!isPrivateCustomer && selectedLead.callSource === "crm" && Number.isSafeInteger(selectedLead.crmCompanyId) ? (
@@ -2949,6 +3053,15 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                 <button className="btn" disabled={busy} onClick={() => handleOpenProductModal()}>+ Produkt hinzufügen</button>
                 <button className="btn ghost" disabled={busy} onClick={() => handleOpenOfferModal()}>+ Angebot hinzufügen</button>
               </div>
+              <section className="production-summary" aria-label="Produktion beim Kunden">
+                <div><h4>Produktion beim Kunden</h4><p>Summen der erfassten Ist-Werte aus Produkten und der erwarteten Werte aus policierten Angeboten; nicht erfasste Werte sind nicht enthalten.</p></div>
+                <div className="production-metrics">
+                  <div><span>Absatzeinheiten · Ist</span><strong>{production.actualUnits === undefined ? "–" : production.actualUnits.toLocaleString("de-DE", { maximumFractionDigits: 2 })}</strong></div>
+                  <div><span>Provision · Ist</span><strong>{formatCurrencyEUR(production.actualCommission)}</strong></div>
+                  <div><span>Absatzeinheiten · erwartet</span><strong>{production.expectedUnits === undefined ? "–" : production.expectedUnits.toLocaleString("de-DE", { maximumFractionDigits: 2 })}</strong></div>
+                  <div><span>Provision · erwartet</span><strong>{formatCurrencyEUR(production.expectedCommission)}</strong></div>
+                </div>
+              </section>
             </div>
             <section className="crm-related-data portfolio-section">
               <div className="portfolio-section-heading">
@@ -2961,20 +3074,21 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
               {productDrafts.length === 0 ? (
                 <p className="subtle">Noch keine Produkte hinterlegt.</p>
               ) : (
-                <div style={{ overflowX: "auto", marginBottom: "1.5rem" }}>
-                  <table className="contacts-table" style={{ width: "100%", minWidth: "1000px" }}>
+                <div className="portfolio-table-wrap">
+                  <table className="contacts-table portfolio-table">
                     <thead>
                       <tr>
                         <th>Kategorie</th>
                         <th>Produktname</th>
-                        <th>Versicherungsunternehmen</th>
+                        <th>Gesellschaft</th>
                         <th>Vertragsnummer</th>
                         <th>Beitrag (€)</th>
                         <th>Zahlungsweise</th>
                         <th>Jahresbeitrag</th>
                         <th>Beginn</th>
                         <th>Ablauf</th>
-                        <th style={{ width: "80px", textAlign: "center" }}>Aktionen</th>
+                        <th>PDF</th>
+                        <th>Aktionen</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2982,7 +3096,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                         const annualContribution = calculateAnnualContribution(product.premium, product.paymentMethod);
                         return (
                           <tr key={product.id}>
-                            <td>{product.category}</td>
+                            <td><span className="category-label"><span aria-hidden="true">{PRODUCT_CATEGORIES.find((category) => category.value.toLowerCase() === product.category.toLowerCase())?.icon}</span>{product.category}</span></td>
                             <td><strong>{product.label}</strong></td>
                             <td>{product.insurer || "–"}</td>
                             <td>{product.contractNumber || "–"}</td>
@@ -2991,23 +3105,25 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                             <td>{formatCurrencyEUR(annualContribution)}</td>
                             <td>{product.startDate ? new Date(product.startDate).toLocaleDateString("de-DE") : "–"}</td>
                             <td>{product.endDate ? new Date(product.endDate).toLocaleDateString("de-DE") : "–"}</td>
-                            <td style={{ textAlign: "center" }}>
+                            <td><button className="portfolio-document-button" disabled={busy} onClick={() => openDocument("product", product.id, product.label)}>PDF</button></td>
+                            <td><div className="portfolio-row-actions">
                               <button
-                                className="btn-small ghost"
+                                className="portfolio-icon-button"
                                 onClick={() => handleOpenProductModal(index)}
                                 title="Bearbeiten"
-                                style={{ marginRight: "0.5rem" }}
+                                aria-label={`${product.label} bearbeiten`}
                               >
                                 ✎
                               </button>
                               <button
-                                className="btn-small ghost danger"
+                                className="portfolio-icon-button delete"
                                 onClick={() => handleDeleteProduct(index)}
                                 title="Löschen"
+                                aria-label={`${product.label} löschen`}
                               >
-                                ⊘
+                                🗑
                               </button>
-                            </td>
+                            </div></td>
                           </tr>
                         );
                       })}
@@ -3029,8 +3145,8 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
               {offerDrafts.length === 0 ? (
                 <p className="subtle">Noch keine Angebote hinterlegt.</p>
               ) : (
-                <div style={{ overflowX: "auto", marginBottom: "1.5rem" }}>
-                  <table className="contacts-table" style={{ width: "100%", minWidth: "900px" }}>
+                <div className="portfolio-table-wrap">
+                  <table className="contacts-table portfolio-table">
                     <thead>
                       <tr>
                         <th>Kategorie</th>
@@ -3042,7 +3158,8 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                         <th>Status</th>
                         <th>Beginn</th>
                         <th>Ablauf</th>
-                        <th style={{ width: "80px", textAlign: "center" }}>Aktionen</th>
+                        <th>PDF</th>
+                        <th>Aktionen</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3056,8 +3173,8 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                           "rejected": "Abgelehnt",
                         };
                         return (
-                          <tr key={offer.id} style={{ opacity: locked ? 0.6 : 1 }}>
-                            <td>{offer.category}</td>
+                          <tr key={offer.id}>
+                            <td><span className="category-label"><span aria-hidden="true">{PRODUCT_CATEGORIES.find((category) => category.value.toLowerCase() === offer.category.toLowerCase())?.icon}</span>{offer.category}</span></td>
                             <td><strong>{offer.label}</strong></td>
                             <td>{offer.premium ? formatCurrencyEUR(parseEuroAmount(offer.premium) || 0) : "–"}</td>
                             <td>{PAYMENT_FREQUENCIES.find((f) => f.value === offer.paymentMethod)?.label || offer.paymentMethod}</td>
@@ -3066,27 +3183,29 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                             <td><strong>{statusLabels[offer.status]}</strong></td>
                             <td>{offer.startDate ? new Date(offer.startDate).toLocaleDateString("de-DE") : "–"}</td>
                             <td>{offer.endDate ? new Date(offer.endDate).toLocaleDateString("de-DE") : "–"}</td>
-                            <td style={{ textAlign: "center" }}>
+                            <td><button className="portfolio-document-button" disabled={busy} onClick={() => openDocument("offer", offer.id, offer.label)}>PDF</button></td>
+                            <td><div className="portfolio-row-actions">
                               {!locked && (
                                 <>
                                   <button
-                                    className="btn-small ghost"
+                                    className="portfolio-icon-button"
                                     onClick={() => handleOpenOfferModal(index)}
                                     title="Bearbeiten"
-                                    style={{ marginRight: "0.5rem" }}
+                                    aria-label={`${offer.label} bearbeiten`}
                                   >
                                     ✎
                                   </button>
                                   <button
-                                    className="btn-small ghost danger"
+                                    className="portfolio-icon-button delete"
                                     onClick={() => handleDeleteOffer(index)}
                                     title="Löschen"
+                                    aria-label={`${offer.label} löschen`}
                                   >
-                                    ⊘
+                                    🗑
                                   </button>
                                 </>
                               )}
-                            </td>
+                            </div></td>
                           </tr>
                         );
                       })}
@@ -3808,6 +3927,36 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         </div>
       ) : null}
 
+      {documentTarget && (
+        <div className="modal-overlay">
+          <div className="modal document-dialog" role="dialog" aria-modal="true" aria-labelledby="document-dialog-title">
+            <div className="document-dialog-heading">
+              <div><h3 id="document-dialog-title">PDF-Dokument</h3><p className="subtle">{documentTarget.label}</p></div>
+              <button className="portfolio-icon-button" aria-label="Dokumentdialog schließen" disabled={documentBusy} onClick={() => setDocumentTarget(null)}>✕</button>
+            </div>
+            {documentInfo === null && !documentError ? <p className="subtle">Dokument wird geprüft …</p> : null}
+            {documentInfo?.exists ? (
+              <div className="document-current">
+                <a href={`/api/crm/document?${new URLSearchParams({ leadId: documentTarget.leadId, kind: documentTarget.kind, itemId: documentTarget.itemId })}`} target="_blank" rel="noreferrer">📄 {documentInfo.fileName || "PDF öffnen"}</a>
+                <button className="btn-small ghost" disabled={documentBusy} onClick={() => void deleteDocument()}>PDF löschen</button>
+              </div>
+            ) : documentInfo ? <p className="subtle">Noch keine PDF hinterlegt.</p> : null}
+            <label>PDF auswählen (max. 4 MB)
+              <input className="input" type="file" accept=".pdf,application/pdf" disabled={documentBusy || !documentInfo} onChange={(event) => {
+                setDocumentFile(event.target.files?.[0] || null);
+                event.target.value = "";
+              }} />
+            </label>
+            {documentFile ? <p className="subtle">Ausgewählt: {documentFile.name}</p> : null}
+            {documentError ? <p className="document-error" role="alert">{documentError}</p> : null}
+            <div className="detail-actions-row">
+              <button className="btn ghost" disabled={documentBusy} onClick={() => setDocumentTarget(null)}>Schließen</button>
+              <button className="btn" disabled={documentBusy || !documentFile || !documentInfo} onClick={() => void saveDocument()}>{documentBusy ? "Wird gespeichert …" : documentInfo?.exists ? "PDF ersetzen" : "PDF hochladen"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showProductModal && (
         <div className="modal-overlay">
           <div className="modal">
@@ -3840,7 +3989,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                 />
               </label>
               <label>
-                Gesellschaft/Versicherungsunternehmen
+                Gesellschaft
                 <input
                   className="input"
                   value={newProductDraft.insurer}
@@ -3886,6 +4035,14 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
                 <br />
                 {formatCurrencyEUR(calculateAnnualContribution(newProductDraft.premium, newProductDraft.paymentMethod))}
               </div>
+              <label>
+                Absatzeinheiten (Ist)
+                <input className="input" inputMode="decimal" value={newProductDraft.actualUnits} onChange={(event) => setNewProductDraft((current) => ({ ...current, actualUnits: event.target.value }))} placeholder="z.B. 2,5" />
+              </label>
+              <label>
+                Provision (Ist, €)
+                <input className="input" inputMode="decimal" value={newProductDraft.actualCommissionEUR} onChange={(event) => setNewProductDraft((current) => ({ ...current, actualCommissionEUR: event.target.value }))} placeholder="z.B. 250,00" />
+              </label>
               <label>
                 Vertragsbeginn
                 <input
@@ -5245,6 +5402,29 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
         .gloria-crm .portfolio-section { margin-top: 1.4rem; padding: 1.25rem; border: 1px solid #e2eaf3; border-radius: 12px; background: #fbfcfe; }
         .gloria-crm .portfolio-count { flex: 0 0 auto; min-width: 2rem; padding: 0.3rem 0.55rem; border-radius: 999px; background: #e8f0f9; color: #285985; font-size: 0.8rem; font-weight: 700; text-align: center; }
         .gloria-crm .portfolio-section .contacts-table { background: #fff; }
+        .gloria-crm .master-data-group { min-width: 0; margin: 1.25rem 0; padding: 1rem; border: 1px solid #e1e9f2; border-radius: 10px; }
+        .gloria-crm .master-data-group legend { padding: 0 0.4rem; color: #284766; font-weight: 700; }
+        .gloria-crm .production-summary { margin-top: 1.4rem; padding: 1.2rem; border-radius: 12px; background: #eef4fa; }
+        .gloria-crm .production-summary h4 { margin: 0 0 0.3rem; }
+        .gloria-crm .production-summary p { margin: 0; color: #647a91; font-size: 0.83rem; }
+        .gloria-crm .production-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.7rem; margin-top: 1rem; }
+        .gloria-crm .production-metrics > div { display: grid; gap: 0.3rem; padding: 0.8rem; border-radius: 9px; background: #fff; }
+        .gloria-crm .production-metrics span { color: #60748a; font-size: 0.76rem; }
+        .gloria-crm .production-metrics strong { color: #214f82; font-size: 1.1rem; }
+        .gloria-crm .portfolio-table-wrap { max-width: 100%; overflow-x: auto; }
+        .gloria-crm .portfolio-table { width: 100%; min-width: 860px; font-size: 0.8rem; }
+        .gloria-crm .portfolio-section .portfolio-table th, .gloria-crm .portfolio-section .portfolio-table td { padding: 0.45rem 0.5rem; vertical-align: middle; }
+        .gloria-crm .portfolio-section .portfolio-table td { font-size: 0.8rem; }
+        .gloria-crm .category-label, .gloria-crm .portfolio-row-actions { display: inline-flex; align-items: center; gap: 0.3rem; white-space: nowrap; }
+        .gloria-crm .portfolio-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 29px; height: 29px; padding: 0; border: 1px solid #d5e0eb; border-radius: 6px; background: #fff; color: #31597e; cursor: pointer; font-size: 0.9rem; }
+        .gloria-crm .portfolio-icon-button:hover { background: #eef4fa; }
+        .gloria-crm .portfolio-icon-button.delete { color: #a63d38; }
+        .gloria-crm .portfolio-document-button { padding: 0.25rem 0.45rem; border: 1px solid #d5e0eb; border-radius: 6px; background: #fff; color: #285b8c; cursor: pointer; font-size: 0.75rem; }
+        .gloria-crm .document-dialog-heading, .gloria-crm .document-current { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+        .gloria-crm .document-dialog-heading p { margin: 0.4rem 0 1rem; }
+        .gloria-crm .document-current { margin: 0 0 1rem; flex-wrap: wrap; }
+        .gloria-crm .document-current a { color: #285b8c; overflow-wrap: anywhere; }
+        .gloria-crm .document-error { color: #a33838; }
         .gloria-crm .activity-content { white-space: pre-wrap; }
         .gloria-crm .report-summary { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
         .gloria-crm .report-facts { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 1rem; }
@@ -5326,6 +5506,7 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           .gloria-crm .full-page-detail .detail-body { padding: 1rem; }
           .gloria-crm .full-page-detail .detail-section { padding: 1rem; }
           .gloria-crm .portfolio-heading { flex-direction: column; }
+          .gloria-crm .production-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           .gloria-crm .search-input { min-width: 0; width: 100%; }
           .gloria-crm .enrichment-dialog { max-height: 92vh; padding: 1rem; }
           .gloria-crm .firm-list-progress { grid-template-columns: minmax(0,1fr); }

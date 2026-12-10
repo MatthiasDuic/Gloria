@@ -6,6 +6,7 @@ out
 .env.local
 .env.production
 coverage
+data/crm-documents/
 .vercel
 .env*.local
 *.tsbuildinfo

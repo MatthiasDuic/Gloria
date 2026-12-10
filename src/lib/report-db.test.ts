@@ -869,6 +869,7 @@ test("Postgres lead writes use bounded batches and preserve all values in one tr
       callSource: "crm",
       crmCompanyId: index + 1,
       crmCompanyData: { industry: "Maschinenbau", documents: [{ content: "document-content" }] },
+      bankDetails: index === 0 ? { accountHolder: "Test", iban: "DE001234", bic: "TEST", bankName: "Bank" } : undefined,
       offers: index === 0 ? [{
         id: "offer-1", category: "Vorsorge", label: "Rente", status: "open" as const,
         createdAt: "2026-01-01T00:00:00.000Z",
@@ -877,21 +878,22 @@ test("Postgres lead writes use bounded batches and preserve all values in one tr
     assert.equal(await writeLeadsToPostgres(leads, "test-user"), true);
     const inserts = queries.filter(({ sql }) => sql.includes("INSERT INTO gloria_leads"));
     assert.equal(inserts.length, 4);
-    assert.deepEqual(inserts.map(({ values }) => values.length), [3600, 3600, 3600, 36]);
+    assert.deepEqual(inserts.map(({ values }) => values.length), [3700, 3700, 3700, 37]);
     for (const { sql, values } of inserts) {
       const placeholders = [...sql.matchAll(/\$(\d+)/g)].map((match) => Number(match[1]));
       assert.equal(Math.max(...placeholders), values.length);
       assert.equal(placeholders.length, values.length);
     }
     const rows = inserts.flatMap(({ values }) =>
-      Array.from({ length: values.length / 36 }, (_, index) => values.slice(index * 36, (index + 1) * 36)),
+      Array.from({ length: values.length / 37 }, (_, index) => values.slice(index * 37, (index + 1) * 37)),
     );
     assert.deepEqual(rows.map((row) => row[0]), leads.map((lead) => lead.id));
-    assert.deepEqual(rows.map((row) => row[29]), leads.map((lead) => lead.status));
-    assert.deepEqual(rows.map((row) => row[30]), leads.map((lead) => lead.attempts));
+    assert.deepEqual(rows.map((row) => row[30]), leads.map((lead) => lead.status));
+    assert.deepEqual(rows.map((row) => row[31]), leads.map((lead) => lead.attempts));
     assert.equal(rows[0][7], "");
-    assert.deepEqual(JSON.parse(String(rows[0][35])), leads[0].crmCompanyData);
-    assert.deepEqual(JSON.parse(String(rows[0][20])), leads[0].offers);
+    assert.deepEqual(JSON.parse(String(rows[0][36])), leads[0].crmCompanyData);
+    assert.deepEqual(JSON.parse(String(rows[0][21])), leads[0].offers);
+    assert.deepEqual(JSON.parse(String(rows[0][18])), leads[0].bankDetails);
     assert.equal(queries[0].sql, "BEGIN");
     assert.match(queries[1].sql, /pg_advisory_xact_lock/);
     assert.deepEqual(queries[2], {
@@ -901,6 +903,28 @@ test("Postgres lead writes use bounded batches and preserve all values in one tr
 
     assert.equal(queries.at(-1)?.sql, "COMMIT");
     assert.equal(released, true);
+  } finally {
+    mock.restoreAll();
+    if (previousUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousUrl;
+  }
+});
+
+test("Postgres lead reads restore the saved bank details", async () => {
+  const previousUrl = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = "postgres://localhost/gloria-test";
+  const bankDetails = { accountHolder: "Test", iban: "DE001234", bic: "TEST", bankName: "Bank" };
+  mock.method(Pool.prototype, "query", async (sql: string) => ({
+    rows: sql.includes("FROM gloria_leads") ? [{
+      id: "lead", user_id: "owner", company: "Test", contact_name: "", phone: "",
+      bank_details: bankDetails, topic: "", status: "neu", attempts: 0,
+    }] : [],
+    rowCount: 1,
+  }));
+  try {
+    const { readLeadsFromPostgres } = await import("./report-db");
+    const leads = await readLeadsFromPostgres("owner");
+    assert.deepEqual(leads?.[0].bankDetails, bankDetails);
   } finally {
     mock.restoreAll();
     if (previousUrl === undefined) delete process.env.DATABASE_URL;
