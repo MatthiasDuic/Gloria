@@ -1015,6 +1015,10 @@ export default function HomePage() {
   const [anrufEinzelfirmaFrom, setAnrufEinzelfirmaFrom] = useState("");
   const [privateCustomerLeadId, setPrivateCustomerLeadId] = useState("");
   const [privateCustomerPhone, setPrivateCustomerPhone] = useState("");
+  const [privateCustomerSearch, setPrivateCustomerSearch] = useState("");
+  const [companyCustomerLeadId, setCompanyCustomerLeadId] = useState("");
+  const [companyCustomerPhone, setCompanyCustomerPhone] = useState("");
+  const [companyCustomerSearch, setCompanyCustomerSearch] = useState("");
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [adminUserCampaignTopics, setAdminUserCampaignTopics] = useState<AdminUserCampaignTopics[]>([]);
@@ -1085,12 +1089,35 @@ export default function HomePage() {
     () => data.leads.filter((lead) => isLeadCustomer(lead) && lead.customerKind === "privat"),
     [data.leads],
   );
+  const companyCustomerLeads = useMemo(
+    () => data.leads.filter((lead) => isLeadCustomer(lead) && lead.customerKind === "firma"),
+    [data.leads],
+  );
+  const searchableCustomerText = (lead: DashboardData["leads"][number]) =>
+    [lead.company, lead.contactName, lead.addressCity, lead.phone, lead.directDial, ...(lead.additionalPhones || [])]
+      .filter(Boolean)
+      .join(" ")
+      .toLocaleLowerCase("de");
+  const matchingPrivateCustomerLeads = privateCustomerLeads.filter((lead) =>
+    searchableCustomerText(lead).includes(privateCustomerSearch.trim().toLocaleLowerCase("de")),
+  );
   const selectedPrivateCustomer = privateCustomerLeads.find((lead) => lead.id === privateCustomerLeadId);
   const privateCustomerPhoneOptions = selectedPrivateCustomer
     ? Array.from(new Set([
       selectedPrivateCustomer.directDial,
       selectedPrivateCustomer.phone,
       ...(selectedPrivateCustomer.additionalPhones || []),
+    ].map((number) => number?.trim()).filter((number): number is string => Boolean(number))))
+    : [];
+  const matchingCompanyCustomerLeads = companyCustomerLeads.filter((lead) =>
+    searchableCustomerText(lead).includes(companyCustomerSearch.trim().toLocaleLowerCase("de")),
+  );
+  const selectedCompanyCustomer = companyCustomerLeads.find((lead) => lead.id === companyCustomerLeadId);
+  const companyCustomerPhoneOptions = selectedCompanyCustomer
+    ? Array.from(new Set([
+      selectedCompanyCustomer.directDial,
+      selectedCompanyCustomer.phone,
+      ...(selectedCompanyCustomer.additionalPhones || []),
     ].map((number) => number?.trim()).filter((number): number is string => Boolean(number))))
     : [];
 
@@ -2208,7 +2235,7 @@ export default function HomePage() {
       };
 
       if (!response.ok) {
-        throw new Error(payload.error || "Anruf Einzelfirma konnte nicht gestartet werden.");
+        throw new Error(payload.error || "Manueller Firmenkundenanruf konnte nicht gestartet werden.");
       }
 
       setNotice(`${payload.message || "Anruf gestartet."} SID: ${payload.sid || "-"}`);
@@ -2247,6 +2274,39 @@ export default function HomePage() {
       setNotice(`${payload.message || "Privatkundenanruf gestartet."}${payload.sid ? ` SID: ${payload.sid}` : ""}`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Privatkundenanruf fehlgeschlagen.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startCompanyCustomerCall() {
+    if (!selectedCompanyCustomer || !companyCustomerPhone) {
+      setNotice("Bitte wählen Sie einen Firmenkunden mit gespeicherter Telefonnummer aus.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const selectedFrom = anrufEinzelfirmaFromOptions.find((option) => option.number === anrufEinzelfirmaFrom);
+      const response = await fetch("/api/telnyx/test-call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          companyCustomerLeadId: selectedCompanyCustomer.id,
+          to: companyCustomerPhone,
+          topic: anrufEinzelfirmaTopic,
+          from: anrufEinzelfirmaFrom || undefined,
+          phoneNumberId: selectedFrom?.id,
+        }),
+      });
+      const payload = (await response.json()) as { error?: string; sid?: string; message?: string };
+      if (!response.ok) {
+        throw new Error(payload.error || "Firmenkundenanruf konnte nicht gestartet werden.");
+      }
+
+      setNotice(`${payload.message || "Firmenkundenanruf gestartet."}${payload.sid ? ` SID: ${payload.sid}` : ""}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Firmenkundenanruf fehlgeschlagen.");
     } finally {
       setBusy(false);
     }
@@ -2891,7 +2951,8 @@ export default function HomePage() {
 
       {activeView === "calls" ? (
       <section className="stack top-section">
-        <CollapsiblePanel title="Anruf Einzelfirma" defaultOpen>
+        <CollapsiblePanel title="Firmenkunden" defaultOpen>
+          <h3>Manueller Anruf</h3>
           <div className="field-grid">
             <div>
               <label>Ausgangsnummer</label>
@@ -2930,13 +2991,94 @@ export default function HomePage() {
           </div>
           <div className="row top-gap">
             <button className="btn" onClick={() => void startAnrufEinzelfirma()} disabled={busy || !anrufEinzelfirmaTarget.trim()}>
-              {busy ? "Anruf startet ..." : "Anruf Einzelfirma"}
+              {busy ? "Anruf startet ..." : "Manuellen Firmenkundenanruf starten"}
             </button>
           </div>
+          <h3 className="top-gap">Firmenkunden aus dem CRM anrufen</h3>
+          {companyCustomerLeads.length === 0 ? (
+            <p className="subtle">Im CRM-Kundenbestand sind keine Firmenkunden vorhanden.</p>
+          ) : (
+            <>
+              <div className="field-grid">
+                <div>
+                  <label htmlFor="company-customer-search">Firmenkunden suchen</label>
+                  <input
+                    id="company-customer-search"
+                    type="search"
+                    value={companyCustomerSearch}
+                    onChange={(event) => {
+                      setCompanyCustomerSearch(event.target.value);
+                      setCompanyCustomerLeadId("");
+                      setCompanyCustomerPhone("");
+                    }}
+                    placeholder="Name, Ansprechpartner, Ort oder Telefonnummer"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="company-customer-select">Firmenkunde</label>
+                  <select
+                    id="company-customer-select"
+                    value={companyCustomerLeadId}
+                    onChange={(event) => {
+                      const lead = companyCustomerLeads.find((customer) => customer.id === event.target.value);
+                      setCompanyCustomerLeadId(lead?.id || "");
+                      const numbers = lead ? [
+                        lead.directDial,
+                        lead.phone,
+                        ...(lead.additionalPhones || []),
+                      ].map((number) => number?.trim()).filter((number): number is string => Boolean(number)) : [];
+                      setCompanyCustomerPhone(Array.from(new Set(numbers))[0] || "");
+                    }}
+                  >
+                    <option value="">Firmenkunde auswählen</option>
+                    {matchingCompanyCustomerLeads.map((lead) => (
+                      <option key={lead.id} value={lead.id}>
+                        {lead.company}{lead.contactName || lead.contactNames?.length ? ` · ${lead.contactName || lead.contactNames?.join(" / ")}` : ""}{lead.addressCity ? ` · ${lead.addressCity}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  {matchingCompanyCustomerLeads.length === 0 ? <p className="subtle">Keine passenden Firmenkunden gefunden.</p> : null}
+                </div>
+                <div>
+                  <label>Zielnummer</label>
+                  <select
+                    value={companyCustomerPhone}
+                    disabled={companyCustomerPhoneOptions.length === 0}
+                    aria-label="Telefonnummer des Firmenkunden"
+                    onChange={(event) => setCompanyCustomerPhone(event.target.value)}
+                  >
+                    {companyCustomerPhoneOptions.length === 0 ? (
+                      <option value="">Keine Telefonnummer hinterlegt</option>
+                    ) : companyCustomerPhoneOptions.map((number) => (
+                      <option key={number} value={number}>{number}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label>Thema</label>
+                  <select value={anrufEinzelfirmaTopic} onChange={(event) => setAnrufEinzelfirmaTopic(event.target.value as Topic)}>
+                    {playbookTopicOptions.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
+                  </select>
+                </div>
+              </div>
+              {selectedCompanyCustomer && companyCustomerPhoneOptions.length === 0 ? (
+                <p className="subtle top-gap">Für diesen Firmenkunden ist keine Telefonnummer hinterlegt.</p>
+              ) : null}
+              <div className="row top-gap">
+                <button
+                  className="btn"
+                  onClick={() => void startCompanyCustomerCall()}
+                  disabled={busy || !selectedCompanyCustomer || !companyCustomerPhone}
+                >
+                  {busy ? "Anruf startet ..." : "Firmenkundenanruf starten"}
+                </button>
+              </div>
+            </>
+          )}
         </CollapsiblePanel>
 
         {canSeePrivateCustomerCalls ? (
-          <CollapsiblePanel title="Privatkunden anrufen" defaultOpen={false}>
+          <CollapsiblePanel title="Privatkunden" defaultOpen={false}>
             <p className="subtle">Wählen Sie einen Privatkunden aus Ihrem Kundenbestand. Telefonnummer und Kundendaten werden direkt aus der Kundenakte übernommen.</p>
             {privateCustomerLeads.length === 0 ? (
               <p className="subtle">In Ihrem Kundenbestand sind keine Privatkunden vorhanden.</p>
@@ -2944,8 +3086,23 @@ export default function HomePage() {
               <>
                 <div className="field-grid">
                   <div>
-                    <label>Privatkunde</label>
+                    <label htmlFor="private-customer-search">Privatkunden suchen</label>
+                    <input
+                      id="private-customer-search"
+                      type="search"
+                      value={privateCustomerSearch}
+                      onChange={(event) => {
+                        setPrivateCustomerSearch(event.target.value);
+                        setPrivateCustomerLeadId("");
+                        setPrivateCustomerPhone("");
+                      }}
+                      placeholder="Name, Kontakt, Ort oder Telefonnummer"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="private-customer-select">Privatkunde</label>
                     <select
+                      id="private-customer-select"
                       value={privateCustomerLeadId}
                       onChange={(event) => {
                         const lead = privateCustomerLeads.find((customer) => customer.id === event.target.value);
@@ -2959,18 +3116,20 @@ export default function HomePage() {
                       }}
                     >
                       <option value="">Privatkunde auswählen</option>
-                      {privateCustomerLeads.map((lead) => (
+                      {matchingPrivateCustomerLeads.map((lead) => (
                         <option key={lead.id} value={lead.id}>
                           {lead.company}{lead.addressCity ? ` · ${lead.addressCity}` : ""}
                         </option>
                       ))}
                     </select>
+                    {matchingPrivateCustomerLeads.length === 0 ? <p className="subtle">Keine passenden Privatkunden gefunden.</p> : null}
                   </div>
                   <div>
                     <label>Zielnummer</label>
                     <select
                       value={privateCustomerPhone}
                       disabled={privateCustomerPhoneOptions.length === 0}
+                      aria-label="Telefonnummer des Privatkunden"
                       onChange={(event) => setPrivateCustomerPhone(event.target.value)}
                     >
                       {privateCustomerPhoneOptions.length === 0 ? (

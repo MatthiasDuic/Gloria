@@ -22,6 +22,7 @@ export async function POST(request: Request) {
     from?: string;
     skipPreflight?: boolean;
     privateCustomerLeadId?: string;
+    companyCustomerLeadId?: string;
   };
 
   const sessionUser = getSessionUserFromRequest(request);
@@ -31,7 +32,12 @@ export async function POST(request: Request) {
   }
 
   const privateCustomerLeadId = payload.privateCustomerLeadId?.trim();
-  if (!payload.topic || (!privateCustomerLeadId && (!payload.to || !payload.company))) {
+  const companyCustomerLeadId = payload.companyCustomerLeadId?.trim();
+  if (privateCustomerLeadId && companyCustomerLeadId) {
+    return NextResponse.json({ error: "Bitte wählen Sie nur einen CRM-Kunden aus." }, { status: 400 });
+  }
+  const customerLeadId = privateCustomerLeadId || companyCustomerLeadId;
+  if (!payload.topic || (!customerLeadId && (!payload.to || !payload.company))) {
     return NextResponse.json(
       { error: "to, company und topic sind fuer den Testanruf erforderlich." },
       { status: 400 },
@@ -49,25 +55,26 @@ export async function POST(request: Request) {
     let contactName = payload.contactName?.trim();
     let leadId: string | undefined;
     let callSource: "manual" | "crm" = "manual";
-    if (privateCustomerLeadId) {
-      if (latestUser.role !== "master" && !latestUser.canCallPrivateCustomers) {
+    if (customerLeadId) {
+      if (privateCustomerLeadId && latestUser.role !== "master" && !latestUser.canCallPrivateCustomers) {
         return NextResponse.json({ error: "Privatkunden-Anrufe sind für Ihren Benutzer nicht freigegeben." }, { status: 403 });
       }
 
-      const lead = await getLeadById(privateCustomerLeadId, sessionUser.id);
-      if (!lead || !isLeadCustomer(lead) || lead.customerKind !== "privat") {
-        return NextResponse.json({ error: "Privatkunde nicht gefunden." }, { status: 404 });
+      const lead = await getLeadById(customerLeadId, sessionUser.id);
+      const expectedKind = privateCustomerLeadId ? "privat" : "firma";
+      if (!lead || !isLeadCustomer(lead) || lead.customerKind !== expectedKind) {
+        return NextResponse.json({ error: privateCustomerLeadId ? "Privatkunde nicht gefunden." : "Firmenkunde nicht gefunden." }, { status: 404 });
       }
 
       const allowedNumbers = [lead.directDial, lead.phone, ...(lead.additionalPhones || [])]
         .map((number) => number?.trim())
         .filter((number): number is string => Boolean(number));
       if (!targetNumber || !allowedNumbers.includes(targetNumber)) {
-        return NextResponse.json({ error: "Die ausgewählte Telefonnummer gehört nicht zu diesem Privatkunden." }, { status: 400 });
+        return NextResponse.json({ error: `Die ausgewählte Telefonnummer gehört nicht zu diesem ${expectedKind === "privat" ? "Privatkunden" : "Firmenkunden"}.` }, { status: 400 });
       }
 
       company = lead.company;
-      contactName = lead.contactName || lead.company;
+      contactName = lead.contactName || lead.contactNames?.join(" / ") || lead.company;
       leadId = lead.id;
       callSource = "crm";
     }
@@ -159,11 +166,15 @@ export async function POST(request: Request) {
         leadId,
         topic: payload.topic,
         calledPhone: targetNumber,
-        summaryChunk: callSource === "crm" ? "Privatkundenanruf gestartet." : "Manueller Testanruf gestartet.",
+        summaryChunk: callSource === "crm"
+          ? `${privateCustomerLeadId ? "Privatkunden" : "Firmenkunden"}anruf gestartet.`
+          : "Manueller Testanruf gestartet.",
       },
     });
 
-    const callLabel = callSource === "crm" ? "Privatkundenanruf" : "Telnyx-Testanruf";
+    const callLabel = callSource === "crm"
+      ? `${privateCustomerLeadId ? "Privatkunden" : "Firmenkunden"}anruf`
+      : "Telnyx-Testanruf";
     return NextResponse.json({
       ok: queued.status !== "failed",
       queueId: queued.queueId,
