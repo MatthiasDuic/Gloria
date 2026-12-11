@@ -2011,6 +2011,7 @@ export async function deleteUserCampaignTopic(topic: Topic, userId: string): Pro
 
 export async function storeCallReport(payload: {
   callSource?: CallSource;
+  callOrigin?: CallReport["callOrigin"];
   userId?: string;
   phoneNumberId?: string;
   callSid?: string;
@@ -2141,6 +2142,7 @@ export async function storeCallReport(payload: {
   const report: CallReport = {
     id: existingReport?.id || `report-${Date.now()}`,
     callSource,
+    callOrigin: payload.callOrigin || existingReport?.callOrigin,
     userId: resolvedUserId || existingReport?.userId,
     phoneNumberId: payload.phoneNumberId || existingReport?.phoneNumberId,
     callSid: callSid || existingReport?.callSid,

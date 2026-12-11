@@ -52,6 +52,15 @@ export function getCallWorkspaceData(data: DashboardData, source: CallSource): D
   };
 }
 
+export function isCampaignCallReport(report: CallReport, leads: Lead[]): boolean {
+  if (report.callOrigin) return report.callOrigin === "campaign";
+  if (getCallSource(report, leads) === "manual") return false;
+  if (/^(?:Automatischer\s+)?Kampagnenanruf gestartet\b/im.test(report.summary)) return true;
+  if (/^(?:Privatkundenanruf|Firmenkundenanruf|Automatischer Gloria-Aufgabenanruf|Automatischer Wiedervorlage-Anruf) gestartet\b/im.test(report.summary)) return false;
+  const lead = leads.find((entry) => entry.id === report.leadId);
+  return Boolean(lead?.listId && !isLeadCustomer(lead));
+}
+
 export function getCrmWorkspaceLeads(leads: Lead[], workspace: CrmWorkspace): Lead[] {
   leads = leads.filter((lead) => lead.callSource !== "manual");
   if (workspace === "companies") return leads.filter((lead) => isLeadCustomer(lead));

@@ -12,6 +12,7 @@ import {
   getCompanyContactPersons,
   compareCrmSortValues,
   getCallSource,
+  isCampaignCallReport,
   getCallWorkspaceData,
   groupCustomerHistory,
   isDueGloriaTask,
@@ -26,6 +27,18 @@ import {
 } from "./crm-helpers.ts";
 import type { CallReport, DashboardData, Lead } from "./types";
 import { CALENDAR_VIEWS, formatCalendarPeriod, getCalendarDays, getCalendarEntryColor, moveCalendarDate, saveCalendarCallback } from "./calendar-view";
+
+test("only campaign-started reports are excluded from the call page", () => {
+  const lead = { id: "campaign-lead", listId: "list-1", lifecycle: "prospect", callSource: "crm" } as Lead;
+  const report = { id: "report", leadId: lead.id, callSource: "crm", summary: "" } as CallReport;
+  assert.equal(isCampaignCallReport({ ...report, callOrigin: "campaign" }, [lead]), true);
+  assert.equal(isCampaignCallReport({ ...report, callOrigin: "other" }, [lead]), false);
+  assert.equal(isCampaignCallReport({ ...report, summary: "Kampagnenanruf gestartet (2026-01-01)." }, [lead]), true);
+  assert.equal(isCampaignCallReport({ ...report, summary: "Firmenkundenanruf gestartet." }, [lead]), false);
+  assert.equal(isCampaignCallReport({ ...report, summary: "Automatischer Gloria-Aufgabenanruf gestartet: Aufgabe." }, [lead]), false);
+  assert.equal(isCampaignCallReport({ ...report, callSource: "manual" }, [lead]), false);
+  assert.equal(isCampaignCallReport(report, [lead]), true);
+});
 
 test("customer history groups old and mixed activities and sorts reports with activities", () => {
   const groups = groupCustomerHistory([

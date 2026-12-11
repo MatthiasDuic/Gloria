@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionUserFromRequest } from "@/lib/request-auth";
 import { APPOINTMENT_PDF_DISABLED_MESSAGE, appointmentLocationForMode, buildAppointmentFormInputFromReport, buildAppointmentFormPdf, getAppointmentFormFilename } from "@/lib/appointment-form";
 import { shouldGenerateAppointmentPdf } from "@/lib/types";
-import { getConversationEventsForCallSid, getDashboardData } from "@/lib/storage";
+import { getConversationEventsForCallSid, getDashboardData, getTelephonyTopicPolicies } from "@/lib/storage";
 import { listCallTranscriptEventsFromPostgres, listUsers } from "@/lib/report-db";
 
 export async function GET(request: Request) {
@@ -45,11 +45,16 @@ export async function GET(request: Request) {
       ? sessionUser
       : (await listUsers()).find((entry) => entry.id === report.userId);
     const location = appointmentLocationForMode(report.appointmentMode, lead);
+    const policies = report.userId && report.userId !== sessionUser.id
+      ? (await getTelephonyTopicPolicies(report.userId)).topicPolicies
+      : data.topicPolicies;
+    const policy = policies.find((entry) => entry.topic.trim().toLocaleLowerCase("de") === report.topic.trim().toLocaleLowerCase("de"));
     const input = buildAppointmentFormInputFromReport({
       ...report,
       calledPhone: report.calledPhone || lead?.directDial || lead?.phone,
       location,
       advisor: owner?.realName || owner?.username,
+      preparationQuestions: policy?.preparationQuestions || policy?.pkvHealthQuestions || policy?.requiredQuestions || policy?.requiredData,
       transcriptEvents,
     });
     const pdf = await buildAppointmentFormPdf(input);
@@ -77,6 +82,13 @@ export async function POST(request: Request) {
     if (!shouldGenerateAppointmentPdf(typeof payload.topic === "string" ? payload.topic : undefined)) {
       return NextResponse.json({ error: APPOINTMENT_PDF_DISABLED_MESSAGE }, { status: 400 });
     }
+    const topic = typeof payload.topic === "string" ? payload.topic : "";
+    const policies = (await getTelephonyTopicPolicies(sessionUser.id)).topicPolicies;
+    const policy = policies.find((entry) => entry.topic.trim().toLocaleLowerCase("de") === topic.trim().toLocaleLowerCase("de"));
+    const preparationAnswers = buildAppointmentFormInputFromReport({
+      company: "", topic, summary: "", conversationDate: new Date().toISOString(),
+      preparationQuestions: policy?.preparationQuestions || policy?.pkvHealthQuestions || policy?.requiredQuestions || policy?.requiredData,
+    }).preparationAnswers;
     const pdf = await buildAppointmentFormPdf({
       title: typeof payload.title === "string" ? payload.title : "Kundenterminbogen",
       topic: typeof payload.topic === "string" ? payload.topic : undefined,
@@ -97,6 +109,7 @@ export async function POST(request: Request) {
       weight: typeof payload.weight === "string" ? payload.weight : undefined,
       ongoingTreatment: typeof payload.ongoingTreatment === "string" ? payload.ongoingTreatment : undefined,
       diagnoses: typeof payload.diagnoses === "string" ? payload.diagnoses : undefined,
+      preparationAnswers,
       notes: typeof payload.notes === "string" ? payload.notes : undefined,
     });
 

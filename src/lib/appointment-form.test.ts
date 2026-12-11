@@ -1,28 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { inflateSync } from "node:zlib";
 import { APPOINTMENT_FORM_MODES, appointmentLocationForMode, buildAppointmentFormInputFromReport, buildAppointmentFormPdf, getAppointmentFormFilename, shouldIncludeHealthSection } from "./appointment-form";
 import { shouldGenerateAppointmentPdf } from "./types";
 
-test("appointment PDFs are enabled only for the shared private health insurance topic", async () => {
+test("appointment PDFs require a topic and support custom topics", async () => {
   assert.equal(shouldGenerateAppointmentPdf("private Krankenversicherung"), true);
   assert.equal(shouldGenerateAppointmentPdf(" PRIVATE Krankenversicherung "), true);
-  for (const topic of [undefined, "", "betriebliche Krankenversicherung", "Meine PKV-Kampagne", "Beratung"]) {
+  for (const topic of [undefined, "", "  "]) {
     assert.equal(shouldGenerateAppointmentPdf(topic), false, topic);
-    await assert.rejects(buildAppointmentFormPdf({ topic }), /nur.*private Krankenversicherung/i);
+    await assert.rejects(buildAppointmentFormPdf({ topic }), /Thema erforderlich/i);
+  }
+  for (const topic of ["betriebliche Krankenversicherung", "Meine PKV-Kampagne", "Beratung"]) {
+    assert.equal(shouldGenerateAppointmentPdf(topic), true);
+    assert.equal((await buildAppointmentFormPdf({ topic })).subarray(0, 5).toString(), "%PDF-");
   }
 });
 
-test("manual PDF exports reject other topics before generating a document", async () => {
+test("manual PDF exports reject missing topics before generating a document", async () => {
   const { POST } = await import("../app/api/export/appointment-form/route");
   const { createSessionToken, SESSION_COOKIE_NAME } = await import("./session");
   const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken({ id: "pdf-owner", username: "fixture", role: "user", realName: "", companyName: "", gesellschaft: "" })}`;
-  for (const topic of ["betriebliche Krankenversicherung", "Mein eigenes Thema", undefined]) {
+  for (const topic of ["", undefined]) {
     const response = await POST(new Request("http://localhost/api/export/appointment-form", {
       method: "POST", headers: { cookie, "Content-Type": "application/json" },
       body: JSON.stringify({ topic }),
     }));
     assert.equal(response.status, 400);
-    assert.match((await response.json()).error, /nur.*private Krankenversicherung/i);
+    assert.match((await response.json()).error, /Thema erforderlich/i);
   }
 });
 
@@ -189,10 +194,46 @@ test("buildAppointmentFormPdf keeps long notes across clean page breaks", async 
   assert.ok(pageCount >= 2);
 });
 
-test("commercial and retirement topics have no PDF or health section", async () => {
-  await assert.rejects(buildAppointmentFormPdf({ topic: "betriebliche Altersvorsorge" }), /nur.*private Krankenversicherung/i);
+test("commercial and retirement topics have no health section", () => {
   assert.equal(shouldIncludeHealthSection("betriebliche Altersvorsorge"), false);
   assert.equal(shouldIncludeHealthSection("gewerbliche Versicherungen"), false);
+});
+
+test("topic preparation uses configured questions and only adjacent documented answers", async () => {
+  const input = buildAppointmentFormInputFromReport({
+    company: "Beispiel", topic: "Energie", conversationDate: "2026-10-01", summary: "Zusammenfassung.",
+    preparationQuestions: "1. Wann endet Ihr Vertrag?\n- Wie hoch ist Ihr Verbrauch?\n- Haben Sie eine E-Mail-Adresse?",
+    transcriptEvents: [
+      { speaker: "Gloria", text: "Wann endet Ihr Vertrag?" },
+      { speaker: "Interessent", text: "Moment." },
+      { speaker: "Gloria", text: "Wann endet Ihr Vertrag? Bitte nennen Sie ein Datum." },
+      { speaker: "Interessent", text: "Ende 2027." },
+      { speaker: "Gloria", text: "Wie hoch ist Ihr Verbrauch?" },
+      { speaker: "Gloria", text: "Dann klären wir das im Termin." },
+      { speaker: "Interessent", text: "Vielen Dank." },
+    ],
+  });
+  assert.deepEqual(input.preparationAnswers, [
+    { question: "Wann endet Ihr Vertrag?", answer: "Ende 2027." },
+    { question: "Wie hoch ist Ihr Verbrauch?", answer: undefined },
+  ]);
+  const pdf = await buildAppointmentFormPdf(input);
+  assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+  const raw = pdf.toString("latin1");
+  const streams = [...raw.matchAll(/\/Filter \/FlateDecode[\s\S]*?stream\r?\n/g)];
+  const text = streams.map((match) => {
+    const start = match.index + match[0].length;
+    const end = raw.indexOf("endstream", start);
+    const content = inflateSync(pdf.subarray(start, end)).toString("latin1");
+    return [...content.matchAll(/<([0-9a-f]+)>/gi)]
+      .map((part) => Buffer.from(part[1], "hex").toString("latin1"))
+      .join("");
+  }).join(" ");
+  assert.match(text, /Wann endet Ihr Vertrag\?/);
+  assert.match(text, /Ende 2027/);
+  assert.match(text, /Wie hoch ist Ihr Verbrauch\?/);
+  assert.match(text, /Nicht dokumentiert/);
+  assert.doesNotMatch(text, /Aktueller Versicherungsstatus/);
 });
 
 test("shouldIncludeHealthSection recognizes common PKV topic variants", () => {

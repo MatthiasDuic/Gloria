@@ -1,6 +1,6 @@
 "use client";
 
-import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, getCallWorkspaceData, isLeadCustomer, type CrmCalendarEntry } from "@/lib/crm-helpers";
+import { buildCrmCalendarEntries, buildUnifiedCalendarEntries, getCallWorkspaceData, isCampaignCallReport, isLeadCustomer, type CrmCalendarEntry } from "@/lib/crm-helpers";
 import GloriaAppShell, { type GloriaAppView } from "@/components/GloriaAppShell";
 import GloriaCalendar from "@/components/GloriaCalendar";
 
@@ -1233,9 +1233,14 @@ export default function HomePage() {
   const sharedCalendarEntries = useMemo(() => currentUser ? buildUnifiedCalendarEntries(data, currentUser.id) : [], [data, currentUser]);
   const manualCalendarEntries = useMemo(() => buildCrmCalendarEntries(manualCallData.leads, manualCallData.reports), [manualCallData]);
   const manualCallbacks = manualCalendarEntries.filter((entry) => entry.kind === "callback");
-  const manualCallStats = {
-    appointments: manualCallData.reports.filter((report) => report.outcome === "Termin").length,
-    rejections: manualCallData.reports.filter((report) => report.outcome === "Absage").length,
+  const nonCampaignReports = useMemo(() => data.reports.filter((report) => {
+    const lead = data.leads.find((entry) => entry.id === report.leadId);
+    return !isCampaignCallReport(report, data.leads)
+      && (canSeePrivateCustomerCalls || !lead || lead.customerKind !== "privat" || !isLeadCustomer(lead));
+  }), [data.leads, data.reports, canSeePrivateCustomerCalls]);
+  const callStats = {
+    appointments: nonCampaignReports.filter((report) => report.outcome === "Termin").length,
+    rejections: nonCampaignReports.filter((report) => report.outcome === "Absage").length,
   };
   const reportRows = useMemo(() => {
     const priority: Record<string, number> = {
@@ -1245,12 +1250,12 @@ export default function HomePage() {
       Absage: 3,
       "Nicht erreicht / kein Kontakt": 4,
     };
-    return [...manualCallData.reports].sort((left, right) => {
+    return [...nonCampaignReports].sort((left, right) => {
       const priorityDiff = (priority[left.outcome] ?? 5) - (priority[right.outcome] ?? 5);
       if (priorityDiff !== 0) return priorityDiff;
       return (Date.parse(right.conversationDate) || 0) - (Date.parse(left.conversationDate) || 0);
     });
-  }, [manualCallData.reports]);
+  }, [nonCampaignReports]);
 
   const selectedDashboardUsers = useMemo(
     () => selectedDashboardUserIds ?? adminUsers.map((user) => user.id),
@@ -2313,7 +2318,7 @@ export default function HomePage() {
   }
 
   async function deleteReport(reportId: string) {
-    if (!confirm("Report wirklich komplett löschen? Diese Aktion kann nicht rückgängig gemacht werden.")) {
+    if (!confirm("Report wirklich komplett löschen? Er wird auch aus einer zugehörigen CRM-Historie entfernt. Diese Aktion kann nicht rückgängig gemacht werden.")) {
       return;
     }
 
@@ -3181,19 +3186,19 @@ export default function HomePage() {
           </form> : null}
         </CollapsiblePanel>
 
-        <CollapsiblePanel title="Manuelle Gesprächsreports" defaultOpen>
-          <p className="subtle">Hier erscheinen ausschließlich manuell gestartete Einzelanrufe und deren Rückrufe. Kampagnenanrufe und Gloria-Aufgaben werden im CRM dokumentiert.</p>
+        <CollapsiblePanel title="Gesprächsreports" defaultOpen>
+          <p className="subtle">Hier erscheinen alle Anrufe außer Kampagnenanrufen. CRM-Anrufe bleiben zusätzlich in der Kundenhistorie erhalten.</p>
           <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
             <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
               <span className="pill">{reportRows.length} Anrufe</span>
-              <span className="pill" style={{ background: "rgba(47,143,87,0.14)" }}>{manualCallStats.appointments} Termine</span>
-              <span className="pill" style={{ background: "rgba(192,135,38,0.14)" }}>{manualCallbacks.length} Wiedervorlagen</span>
-              <span className="pill" style={{ background: "rgba(194,77,77,0.12)" }}>{manualCallStats.rejections} Absagen</span>
+              <span className="pill" style={{ background: "rgba(47,143,87,0.14)" }}>{callStats.appointments} Termine</span>
+              <span className="pill" style={{ background: "rgba(192,135,38,0.14)" }}>{manualCallbacks.length} manuelle Wiedervorlagen</span>
+              <span className="pill" style={{ background: "rgba(194,77,77,0.12)" }}>{callStats.rejections} Absagen</span>
             </div>
             <button
               className="btn danger"
               onClick={() => void deleteAllReports()}
-              disabled={busy || reportRows.length === 0}
+              disabled={busy || manualCallData.reports.length === 0}
               title="Nur manuelle Gesprächsreports löschen"
             >
               Manuelle Reports löschen
@@ -3203,8 +3208,8 @@ export default function HomePage() {
             <thead><tr><th>Kontakt</th><th>Ergebnis</th><th>Gespräch</th><th>Nächste Aktion</th><th>Zusammenfassung</th><th></th></tr></thead>
             <tbody>{reportRows.map((report) => {
               const callback = manualCallbacks.find((entry) => report.leadId ? entry.leadId === report.leadId : entry.reportId === report.id);
-              const nextAt = report.appointmentAt || callback?.at;
-              const followUp = report.appointmentAt ? "Termin" : callback ? "Rückruf" : "Abgeschlossen";
+              const nextAt = report.appointmentAt || callback?.at || report.nextCallAt;
+              const followUp = report.appointmentAt ? "Termin" : nextAt ? "Rückruf" : "Abgeschlossen";
               return <tr key={report.id}>
                 <td><strong>{report.company}</strong><div className="subtle">{report.contactName || "Kein Ansprechpartner"}</div><div className="subtle">{report.topic}</div></td>
                 <td><span className={`status ${report.outcome === "Absage" ? "absage" : report.outcome === "Wiedervorlage" ? "wiedervorlage" : ""}`} title={formatOutcomeLabel(report.outcome)}>{formatReportResult(report)}</span></td>

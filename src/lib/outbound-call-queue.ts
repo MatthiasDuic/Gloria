@@ -77,7 +77,7 @@ export async function queueOutboundCall(params: {
     id: queueId,
     userId: params.payload.userId,
     payload: { ...params.payload, reservedCampaignLead: params.reservedCampaignLead === true },
-    reportPayload: params.report as unknown as Record<string, unknown>,
+    reportPayload: { ...params.report, callOrigin: params.reservedCampaignLead ? "campaign" : "other" },
     requestUrl: params.request.url,
     campaignLockToken: params.campaignLockToken,
   });

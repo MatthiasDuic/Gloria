@@ -856,6 +856,7 @@ async function initializeSchema() {
     ADD COLUMN IF NOT EXISTS phone_number_id TEXT;
   `);
   await db.query(`ALTER TABLE gloria_reports ADD COLUMN IF NOT EXISTS call_source TEXT;`);
+  await db.query(`ALTER TABLE gloria_reports ADD COLUMN IF NOT EXISTS call_origin TEXT;`);
   await db.query(`ALTER TABLE gloria_reports ADD COLUMN IF NOT EXISTS result_detail TEXT;`);
 
   await db.query(`
@@ -1933,6 +1934,7 @@ const REPORT_SELECT_COLUMNS = `
         user_id,
         phone_number_id,
         call_source,
+        call_origin,
         call_sid,
         lead_id,
         company,
@@ -1960,6 +1962,7 @@ function mapReportRow(row: Record<string, unknown>): CallReport {
     userId: row.user_id ? String(row.user_id) : undefined,
     phoneNumberId: row.phone_number_id ? String(row.phone_number_id) : undefined,
     callSource: row.call_source === "manual" || row.call_source === "crm" ? row.call_source : undefined,
+    callOrigin: row.call_origin === "campaign" || row.call_origin === "other" ? row.call_origin : undefined,
     callSid: row.call_sid ? String(row.call_sid) : undefined,
     leadId: row.lead_id ? String(row.lead_id) : undefined,
     company: String(row.company),
@@ -2089,9 +2092,10 @@ export async function writeReportDatabaseToPostgres(data: ReportDatabase): Promi
             emailed_to,
             call_source,
             result_detail,
+            call_origin,
             updated_at
           ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, NOW()
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, NOW()
           )
           ON CONFLICT (call_sid) WHERE call_sid IS NOT NULL
           DO UPDATE SET
@@ -2117,6 +2121,7 @@ export async function writeReportDatabaseToPostgres(data: ReportDatabase): Promi
             emailed_to = EXCLUDED.emailed_to,
             call_source = EXCLUDED.call_source,
             result_detail = COALESCE(EXCLUDED.result_detail, gloria_reports.result_detail),
+            call_origin = COALESCE(EXCLUDED.call_origin, gloria_reports.call_origin),
             updated_at = NOW();
           `,
           [
@@ -2142,6 +2147,7 @@ export async function writeReportDatabaseToPostgres(data: ReportDatabase): Promi
             report.emailedTo,
             report.callSource || null,
             report.resultDetail || null,
+            report.callOrigin || null,
           ],
         );
       }
@@ -3075,6 +3081,7 @@ export async function findReportByIdFromPostgres(reportId: string): Promise<Call
         user_id,
         phone_number_id,
         call_source,
+        call_origin,
         call_sid,
         lead_id,
         company,
@@ -3110,6 +3117,7 @@ export async function findReportByIdFromPostgres(reportId: string): Promise<Call
       userId: row.user_id ? String(row.user_id) : undefined,
       phoneNumberId: row.phone_number_id ? String(row.phone_number_id) : undefined,
       callSource: row.call_source === "manual" || row.call_source === "crm" ? row.call_source : undefined,
+      callOrigin: row.call_origin === "campaign" || row.call_origin === "other" ? row.call_origin : undefined,
       callSid: row.call_sid ? String(row.call_sid) : undefined,
       leadId: row.lead_id ? String(row.lead_id) : undefined,
       company: String(row.company),

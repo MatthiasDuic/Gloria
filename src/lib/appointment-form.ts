@@ -2,7 +2,7 @@ import PDFDocument from "pdfkit";
 import { parseReportTranscriptFallback } from "./transcript-utils";
 import { shouldGenerateAppointmentPdf } from "./types";
 
-export const APPOINTMENT_PDF_DISABLED_MESSAGE = "Termin-PDFs werden vorerst nur für private Krankenversicherung erstellt.";
+export const APPOINTMENT_PDF_DISABLED_MESSAGE = "Für den Terminbogen ist ein Thema erforderlich.";
 
 export interface AppointmentFormInput {
   title?: string;
@@ -24,6 +24,7 @@ export interface AppointmentFormInput {
   weight?: string;
   ongoingTreatment?: string;
   diagnoses?: string;
+  preparationAnswers?: Array<{ question: string; answer?: string }>;
   notes?: string;
 }
 
@@ -65,6 +66,7 @@ export interface AppointmentReportSource {
   conversationDate: string;
   appointmentAt?: string;
   appointmentMode?: string;
+  preparationQuestions?: string;
   transcriptEvents?: Array<{
     speaker: "Gloria" | "Interessent";
     text: string;
@@ -98,6 +100,28 @@ export function buildAppointmentFormInputFromReport(report: AppointmentReportSou
     return undefined;
   };
   const transcriptText = turns.map((turn) => turn.text).join("\n");
+  const normalizeQuestion = (text: string) => text.toLocaleLowerCase("de")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const preparationAnswers = (report.preparationQuestions || "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*(?:[-*]|\d+[.)])\s*/, "").trim())
+    .filter((line) => line.length > 3 && !/\b(?:e-?mail|terminbestätigung)\b/i.test(line))
+    .slice(0, 20)
+    .map((question) => {
+      const normalizedQuestion = normalizeQuestion(question);
+      let answer: string | undefined;
+      for (let questionIndex = 0; normalizedQuestion && questionIndex < turns.length; questionIndex += 1) {
+        const questionTurn = turns[questionIndex];
+        if (questionTurn.speaker !== "Gloria" || !normalizeQuestion(questionTurn.text).includes(normalizedQuestion)) continue;
+        const answerTurns: string[] = [];
+        for (const turn of turns.slice(questionIndex + 1)) {
+          if (turn.speaker === "Gloria") break;
+          if (turn.text && !/^\.*$/.test(turn.text)) answerTurns.push(turn.text);
+        }
+        if (answerTurns.length) answer = answerTurns.join(" ");
+      }
+      return { question, answer };
+    });
   const email = transcriptText.match(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/)?.[0]
     || report.summary.match(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/)?.[0];
   const ongoingTreatment = answerAfter(/laufende behandlungen?/i);
@@ -136,6 +160,7 @@ export function buildAppointmentFormInputFromReport(report: AppointmentReportSou
     weight: answerAfter(/wie viel wiegen sie|aktuelles gewicht|gewicht/i),
     ongoingTreatment,
     diagnoses: diagnosis,
+    preparationAnswers,
     notes: getReportSummary(report.summary),
   };
 }
@@ -295,25 +320,53 @@ export async function buildAppointmentFormPdf(input: AppointmentFormInput): Prom
     y += 44;
     field("Firma / Unternehmen", formatValue(input.company), left, y, contentWidth);
 
-    y = section("Versicherungsstatus", y + 59);
-    field("Aktueller Versicherungsstatus", formatValue(input.insuranceStatus), left, y);
-    field("Derzeitiger Krankenversicherer", formatValue(input.healthInsurance), left + columnWidth + columnGap, y);
-    y += 44;
-    field("Aktueller Beitrag", formatValue(input.monthlyContribution), left, y);
-    field("Körpergröße", formatValue(input.height), left + columnWidth + columnGap, y);
-    y += 44;
-    field("Gewicht", formatValue(input.weight), left, y);
-
-    if (shouldIncludeHealthSection(input.topic)) {
-      y = section("Gesundheitsangaben", y + 59);
-      const healthFields = [
-        ["Laufende Behandlungen", formatValue(input.ongoingTreatment)],
-        ["Bestehende Diagnosen", formatValue(input.diagnoses)],
-      ];
-      healthFields.forEach(([fieldLabel, value], index) => {
-        field(fieldLabel, value, left + (index % 2) * (columnWidth + columnGap), y + Math.floor(index / 2) * 44);
-      });
+    if (normalizeTopic(input.topic) === "private krankenversicherung") {
+      y = section("Versicherungsstatus", y + 59);
+      field("Aktueller Versicherungsstatus", formatValue(input.insuranceStatus), left, y);
+      field("Derzeitiger Krankenversicherer", formatValue(input.healthInsurance), left + columnWidth + columnGap, y);
       y += 44;
+      field("Aktueller Beitrag", formatValue(input.monthlyContribution), left, y);
+      field("Körpergröße", formatValue(input.height), left + columnWidth + columnGap, y);
+      y += 44;
+      field("Gewicht", formatValue(input.weight), left, y);
+
+      if (shouldIncludeHealthSection(input.topic)) {
+        y = section("Gesundheitsangaben", y + 59);
+        const healthFields = [
+          ["Laufende Behandlungen", formatValue(input.ongoingTreatment)],
+          ["Bestehende Diagnosen", formatValue(input.diagnoses)],
+        ];
+        healthFields.forEach(([fieldLabel, value], index) => {
+          field(fieldLabel, value, left + (index % 2) * (columnWidth + columnGap), y + Math.floor(index / 2) * 44);
+        });
+        y += 44;
+      }
+    } else {
+      y += 59;
+      if (y + 90 > 760) {
+        doc.addPage();
+        y = 58;
+      }
+      y = section(`Vorbereitung: ${input.topic}`, y);
+      const answers = input.preparationAnswers || [];
+      if (!answers.length) {
+        doc.fillColor(muted).font("Helvetica").fontSize(9.5).text("Keine Vorbereitungsfragen hinterlegt.", left, y + 8, { width: contentWidth });
+        y = doc.y + 12;
+      }
+      for (const { question, answer } of answers) {
+        doc.font("Helvetica-Bold").fontSize(9.5);
+        const questionHeight = doc.heightOfString(question, { width: contentWidth });
+        doc.font("Helvetica").fontSize(9.5);
+        const answerText = answer || "Nicht dokumentiert";
+        const answerHeight = doc.heightOfString(answerText, { width: contentWidth });
+        if (y + questionHeight + answerHeight + 24 > 760) {
+          doc.addPage();
+          y = 58;
+        }
+        doc.fillColor(ink).font("Helvetica-Bold").fontSize(9.5).text(question, left, y + 8, { width: contentWidth });
+        doc.fillColor(answer ? ink : muted).font("Helvetica").fontSize(9.5).text(answerText, left, doc.y + 4, { width: contentWidth });
+        y = doc.y + 12;
+      }
     }
 
     const notes = formatValue(input.notes);

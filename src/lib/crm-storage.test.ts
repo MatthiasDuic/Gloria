@@ -181,6 +181,18 @@ test("repeated final reports do not count one physical call as multiple attempts
   assert.equal(lead?.status, "wiedervorlage");
 });
 
+test("campaign call origin survives subsequent report updates", async () => {
+  await seed([{ ...sampleLead, attempts: 1, status: "angerufen" }]);
+  const report = {
+    callSid: "campaign-origin-call", leadId: sampleLead.id, userId: sampleLead.userId,
+    company: sampleLead.company, topic: sampleLead.topic,
+  };
+  await storage.storeCallReport({ ...report, callOrigin: "campaign", summary: "Kampagnenanruf gestartet." });
+  const updated = await storage.storeCallReport({ ...report, summary: "Gespräch beendet." });
+  assert.equal(updated.callOrigin, "campaign");
+  assert.equal((await storage.getDashboardData({ userId: sampleLead.userId, role: "user" })).reports[0]?.callOrigin, "campaign");
+});
+
 test("a named successor is saved for the next call without dropping other contacts", async () => {
   await seed([{ ...sampleLead, contactName: "Herr Alt", contactNames: ["Herr Alt", "Frau Andere"] }]);
   const payload = {

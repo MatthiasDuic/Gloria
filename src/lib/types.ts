@@ -7,7 +7,7 @@ export const TOPICS = [
 export type Topic = string;
 
 export function shouldGenerateAppointmentPdf(topic?: string): boolean {
-  return topic?.trim().toLowerCase() === "private krankenversicherung";
+  return Boolean(topic?.trim());
 }
 
 export function isSharedCampaignTopic(topic: string): boolean {
@@ -287,6 +287,7 @@ export type ScriptConfig = TopicPolicyConfig;
 export interface CallReport {
   id: string;
   callSource?: CallSource;
+  callOrigin?: "campaign" | "other";
   userId?: string;
   phoneNumberId?: string;
   callSid?: string;
