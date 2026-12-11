@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDashboardData } from "@/lib/storage";
 import { buildUnifiedCalendarEntries } from "@/lib/crm-helpers";
-import { calendarBusySlots } from "@/lib/calendar-view";
+import { calendarBusySlotsIncludingReports } from "@/lib/calendar-view";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,7 +36,7 @@ export async function GET(request: Request) {
     if (process.env.DATABASE_URL && data.reportStorageMode !== "postgres") {
       throw new Error("Terminbestand aus der Datenbank nicht verfügbar.");
     }
-    const slots = calendarBusySlots(buildUnifiedCalendarEntries(data, userId));
+    const slots = calendarBusySlotsIncludingReports(buildUnifiedCalendarEntries(data, userId), data.reports);
     return NextResponse.json({ slots }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("calendar/busy failed:", error);

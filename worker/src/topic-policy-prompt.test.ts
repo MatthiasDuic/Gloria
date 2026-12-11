@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { cachePreloadedTopicPolicy, findTopicPolicy, hasUsableCallAssignment, takePreloadedTopicPolicy, topicPolicyToSystemPrompt } from "./topic-policy-prompt.js";
+import { advancePreparation, beginPreparation, createPreparationState } from "./preparation-controller.js";
 
 test("never treats a campaign label or a legacy opener as a loaded conversation assignment", () => {
   assert.equal(hasUsableCallAssignment(null), false);
@@ -113,4 +115,40 @@ test("keeps configured preparation questions in the post-appointment worker flow
   assert.match(prompt, /FRAGEN ZUR TERMINVORBEREITUNG/);
   assert.match(prompt, /Welche Fragen sollen für den Termin vorbereitet werden/);
   assert.match(prompt, /ausschließlich in den Worker-Ablauf nach bestätigtem Termin/);
+});
+
+test("annual-review default passes its rules and three optional preparation questions to the worker", () => {
+  const policies = JSON.parse(readFileSync(new URL("../../data/topic-policies.json", import.meta.url), "utf8")) as Array<{
+    id: string;
+    topic: string;
+    callObjective?: string;
+    conversationGuardrails?: string;
+    preparationQuestions?: string;
+  }>;
+  const matches = policies.filter((policy) => policy.id === "skript-outbound-bestandskunden-jahresgespraech");
+  assert.equal(matches.length, 1);
+  const policy = matches[0];
+  const prompt = topicPolicyToSystemPrompt(policy);
+  assert.match(prompt, /30 bis 60 Minuten/);
+  assert.match(prompt, /Keine ausführliche Beratung/);
+  const initial = createPreparationState(policy);
+  assert.equal(initial.questions.length, 3);
+  assert.ok(initial.questions.every((question) => prompt.includes(question)));
+
+  const consent = beginPreparation(initial, "am Montag um zehn Uhr", []);
+  assert.equal(consent.state.stage, "awaiting_consent");
+  const declined = advancePreparation(consent.state, "Nein, danke.", []);
+  assert.equal(declined.state.stage, "awaiting_email");
+  const accepted = advancePreparation(consent.state, "Ja, gerne.", []);
+  assert.equal(accepted.speechText, initial.questions[0]);
+  const next = advancePreparation(accepted.state, "Ich habe eine Frage zum Vertrag.", []);
+  assert.equal(next.speechText, initial.questions[1]);
+  const third = advancePreparation(next.state, "Nein, keine Veränderung.", []);
+  assert.equal(third.speechText, initial.questions[2]);
+  const email = advancePreparation(third.state, "Nein, keine offenen Anliegen.", []);
+  assert.equal(email.state.stage, "awaiting_email");
+  const farewell = advancePreparation(email.state, "Nein, danke.", []);
+  assert.equal(farewell.state.stage, "completed");
+  assert.match(farewell.speechText || "", /am Montag um zehn Uhr/);
+  assert.doesNotMatch(farewell.speechText || "", /erhalten.*E-Mail|Link/i);
 });

@@ -70,6 +70,8 @@ export type CallContext = {
   // Dialog State Machine – tracks phase, asked/answered questions, prevents repetition
   dialogState: DialogState;
   appointmentPreferenceAsked?: boolean;
+  appointmentPreference?: "morning" | "afternoon" | "unknown";
+  callbackAgreed?: boolean;
   appointmentSlotsOffered?: boolean;
   appointmentOfferedSlots?: string[];
   selectedAppointmentSlot?: string;

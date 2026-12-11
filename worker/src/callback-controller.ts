@@ -162,10 +162,22 @@ export function callbackFarewell(timePhrase?: string): string {
   return `Vielen Dank für das Gespräch. Dann melde ich mich${when} noch einmal bei Ihnen. Einen schönen Tag noch und auf Wiederhören.`;
 }
 
-export type CallbackStep = { stage: CallbackStage; speech: string; hangup: boolean };
+export type CallbackStep = { stage: CallbackStage; speech: string; hangup: boolean; callbackAgreed?: boolean };
 
-export function advanceCallback(stage: CallbackStage, text: string): CallbackStep {
+export function advanceCallback(stage: CallbackStage, text: string, requireConsent = false): CallbackStep {
   const timePhrase = extractCallbackTimePhrase(text);
+  if (requireConsent) {
+    if (stage !== "inactive" && (/^\s*(?:nein|nö|lieber nicht)\b/i.test(text)
+      || /\b(?:kein(?:en)?\s+rückruf|nicht\s+(?:mehr\s+)?anrufen)\b/i.test(text))) {
+      return { stage: "done", speech: "In Ordnung. Vielen Dank für das Gespräch. Auf Wiederhören.", hangup: true, callbackAgreed: false };
+    }
+    if (timePhrase && (stage !== "inactive" || classifyCallbackDirection(text) === "outgoing")) {
+      return { stage: "done", speech: callbackFarewell(timePhrase), hangup: true, callbackAgreed: true };
+    }
+    if (stage === "inactive") return { stage: "asking_time", speech: "Wann dürfte ich Sie noch einmal erreichen?", hangup: false };
+    if (stage === "asking_time") return { stage: "asked_again", speech: "Wann dürfte ich mich wieder melden, falls Sie einen Rückruf wünschen?", hangup: false };
+    return { stage: "done", speech: "In Ordnung. Vielen Dank für das Gespräch. Auf Wiederhören.", hangup: true, callbackAgreed: false };
+  }
   if (timePhrase && !(stage === "inactive" && VAGUE_PHRASE.test(timePhrase))) {
     return { stage: "done", speech: callbackFarewell(timePhrase), hangup: true };
   }

@@ -46,7 +46,7 @@ export function formatCalendarPeriod(anchor: Date, view: CalendarView): string {
   return `${format(days[0])} – ${format(days[days.length - 1])}`;
 }
 import type { CrmCalendarEntry } from "./crm-helpers";
-import type { Lead } from "./types";
+import type { CallReport, Lead } from "./types";
 
 export function getCalendarEntryColor(entry: Pick<CrmCalendarEntry, "kind" | "callSource">): string {
   return entry.kind === "block" ? "#C026D3" : entry.kind === "callback" ? "#D97706" : entry.callSource === "manual" ? "#6B7C32" : "#2563EB";
@@ -60,6 +60,24 @@ export function calendarBusySlots(entries: CrmCalendarEntry[], now = Date.now())
   return entries.filter((entry) => entry.kind !== "callback" && calendarEntryEnd(entry) > now)
     .map((entry) => ({ start: entry.at, end: new Date(calendarEntryEnd(entry)).toISOString() }))
     .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+}
+
+export function calendarBusySlotsIncludingReports(entries: CrmCalendarEntry[], reports: CallReport[], now = Date.now()): Array<{ start: string; end: string }> {
+  const slots = calendarBusySlots(entries, now);
+  const known = new Set(slots.map((slot) => `${Date.parse(slot.start)}:${Date.parse(slot.end)}`));
+  for (const report of reports) {
+    if (report.outcome !== "Termin" || !report.appointmentAt) continue;
+    const start = Date.parse(report.appointmentAt);
+    if (!Number.isFinite(start) || start + 90 * 60_000 <= now) continue;
+    const startAt = new Date(start).toISOString();
+    const endAt = new Date(start + 90 * 60_000).toISOString();
+    const key = `${start}:${Date.parse(endAt)}`;
+    if (!known.has(key)) {
+      slots.push({ start: startAt, end: endAt });
+      known.add(key);
+    }
+  }
+  return slots.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
 }
 
 export function layoutCalendarDay(entries: CrmCalendarEntry[], day: Date) {

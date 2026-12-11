@@ -132,8 +132,10 @@ async function withRealtimeStream(
   receptionTopicReason: string | null = "Ich habe eine Frage zum Thema Energiekosten.",
   requiredQuestions?: string,
   topic = "Energie",
+  preparationQuestions?: string,
+  failBooking = false,
 ) {
-  const policyFields = { topic, callObjective, requiredQuestions, ...(receptionTopicReason ? { receptionTopicReason } : {}) };
+  const policyFields = { topic, callObjective, requiredQuestions, preparationQuestions, ...(receptionTopicReason ? { receptionTopicReason } : {}) };
   const previous = {
     APP_BASE_URL: process.env.APP_BASE_URL, APP_INTERNAL_TOKEN: process.env.APP_INTERNAL_TOKEN,
     OPENAI_API_KEY: process.env.OPENAI_API_KEY, ELEVENLABS_API_KEY: process.env.ELEVENLABS_API_KEY,
@@ -169,6 +171,7 @@ async function withRealtimeStream(
     requests.push(payload);
     if (payload.summary && payload.outcome) finalPosted?.();
     if (payload.outcome === "Termin" && payload.appointmentAt) {
+      if (failBooking) return { statusCode: 503, data: { ok: false } };
       return { statusCode: 200, data: { ok: true, report: { outcome: payload.outcome, appointmentAt: payload.appointmentAt } } };
     }
     return { statusCode: 200, data: { ok: true } };
@@ -1281,6 +1284,67 @@ test("books the chosen appointment and asks for preparation consent without extr
   assert.ok(posts.some((post) => post.outcome === "Termin" && post.appointmentMode === "Beim Kunden vor Ort" && post.appointmentAt));
 });
 
+test("annual-review stream carries the digital choice through booking and asks consent afterwards", { timeout: 10_000 }, async () => {
+  const posts = await withRealtimeStream(async (socket, _hangups, ttsRequests) => {
+    socket.message({ type: "session.updated" });
+    const say = (text: string) => socket.message({ type: "conversation.item.input_audio_transcription.completed", transcript: text });
+    say("Neumann am Apparat, guten Tag.");
+    await settleStreamEvents();
+    socket.message({ type: "response.created" });
+    socket.message({ type: "response.output_text.delta", delta: "Guten Tag, hier ist Gloria, die KI-Assistentin." });
+    socket.message({ type: "response.done", response: { status: "completed", output: [] } });
+    await waitForTtsRequests(ttsRequests, 1);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    socket.message({ type: "response.created" });
+    socket.message({ type: "response.output_text.delta", delta: "Soll das Gespräch persönlich bei Ihnen vor Ort oder digital per Microsoft Teams stattfinden?" });
+    socket.message({ type: "response.done", response: { status: "completed", output: [] } });
+    await waitForTtsRequests(ttsRequests, 2);
+    say("Digital bitte.");
+    await waitForTtsRequests(ttsRequests, 3);
+    assert.match(requestedSpeech(ttsRequests)[2], /vormittags oder nachmittags/);
+    say("Am Vormittag.");
+    await waitForTtsRequests(ttsRequests, 4);
+    assert.match(requestedSpeech(ttsRequests)[3], /Welcher Termin passt Ihnen besser/);
+    say("Den zweiten bitte.");
+    await waitForTtsRequests(ttsRequests, 5);
+    assert.match(requestedSpeech(ttsRequests)[4], /ist bestätigt.*freiwillige Vorbereitung/i);
+    say("Nein, danke.");
+    await waitForTtsRequests(ttsRequests, 6);
+    assert.doesNotMatch(requestedSpeech(ttsRequests)[5], /Gibt es aktuell ein bestimmtes Thema/);
+  }, 0, 160, false, "Jahresgespräch mit Bestandskunden.", undefined, undefined, "Es geht um das persönliche Jahresgespräch.", undefined,
+  "Outbound Bestandskunden (Jahresgespräch)", "Gibt es aktuell ein bestimmtes Thema?");
+  assert.ok(posts.some((post) => post.outcome === "Termin" && post.appointmentMode === "Microsoft Teams" && post.appointmentAt));
+});
+
+test("annual-review booking failure never confirms an appointment or starts preparation", { timeout: 15_000 }, async () => {
+  const posts = await withRealtimeStream(async (socket, _hangups, ttsRequests) => {
+    socket.message({ type: "session.updated" });
+    const say = (text: string) => socket.message({ type: "conversation.item.input_audio_transcription.completed", transcript: text });
+    say("Neumann am Apparat, guten Tag.");
+    await settleStreamEvents();
+    socket.message({ type: "response.created" });
+    socket.message({ type: "response.output_text.delta", delta: "Guten Tag, hier ist Gloria, die KI-Assistentin." });
+    socket.message({ type: "response.done", response: { status: "completed", output: [] } });
+    await waitForTtsRequests(ttsRequests, 1);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    socket.message({ type: "response.created" });
+    socket.message({ type: "response.output_text.delta", delta: "Soll das Gespräch persönlich bei Ihnen vor Ort oder digital per Microsoft Teams stattfinden?" });
+    socket.message({ type: "response.done", response: { status: "completed", output: [] } });
+    await waitForTtsRequests(ttsRequests, 2);
+    say("Persönlich bitte.");
+    await waitForTtsRequests(ttsRequests, 3);
+    say("Am Vormittag.");
+    await waitForTtsRequests(ttsRequests, 4);
+    say("Den zweiten bitte.");
+    await waitForTtsRequests(ttsRequests, 5);
+    assert.match(requestedSpeech(ttsRequests)[4], /nicht speichern.*noch nicht bestätigt/i);
+    assert.doesNotMatch(requestedSpeech(ttsRequests)[4], /Vorbereitung/);
+  }, 0, 160, false, "Jahresgespräch mit Bestandskunden.", undefined, undefined, "Es geht um das persönliche Jahresgespräch.", undefined,
+  "Outbound Bestandskunden (Jahresgespräch)", "Gibt es aktuell ein bestimmtes Thema?", true);
+  assert.ok(posts.some((post) => post.outcome === "Termin" && post.appointmentAt));
+  assert.ok(posts.some((post) => post.summary && post.outcome !== "Termin"));
+});
+
 test("PKV kurz does not collect unspecified health data after booking", { timeout: 10_000 }, async () => {
   const posts = await withRealtimeStream(async (socket, _hangups, ttsRequests) => {
     socket.message({ type: "session.updated" });
@@ -1448,8 +1512,21 @@ test("offers basic information by email only after a declined appointment-intere
   const appointmentQuestion = "Wäre so eine individuelle Orientierung für Sie grundsätzlich interessant?";
   assert.equal(shouldOfferBasicInfoEmailAfterAppointmentRejection(appointmentQuestion, "Ich denke nicht."), true);
   assert.equal(shouldOfferBasicInfoEmailAfterAppointmentRejection(appointmentQuestion, "Nein, danke."), true);
+  assert.equal(shouldOfferBasicInfoEmailAfterAppointmentRejection(appointmentQuestion, "Nein, danke.", "Outbound Bestandskunden (Jahresgespräch)"), false);
+  assert.equal(shouldOfferBasicInfoEmailAfterAppointmentRejection(appointmentQuestion, "Nein, danke.", "Andere Kampagne"), true);
   assert.equal(shouldOfferBasicInfoEmailAfterAppointmentRejection("Welchen Beitrag zahlen Sie aktuell?", "Ich denke nicht."), false);
   assert.equal(shouldOfferBasicInfoEmailAfterAppointmentRejection(appointmentQuestion, "Bitte rufen Sie mich nicht mehr an."), false);
+});
+
+test("annual-review instructions avoid the unrelated sales pitch and unverified email promises", () => {
+  const topic = "Outbound Bestandskunden (Jahresgespräch)";
+  const ctx = newContext({ callSid: "annual", streamSid: "annual", topic, appointmentMode: "Microsoft Teams" });
+  const instructions = buildRealtimeInstructions(ctx);
+  assert.match(instructions, /JAHRESGESPRÄCH:/);
+  assert.match(instructions, /Bereits gewählte Gesprächsform: Microsoft Teams/);
+  assert.doesNotMatch(instructions, /KONZEPT VOR TERMIN:/);
+  assert.doesNotMatch(instructions, /Kündige an, dass der Kunde die Terminbestätigung per E-Mail erhält/);
+  assert.match(buildRealtimeInstructions(newContext({ callSid: "other", streamSid: "other", topic: "Energie" })), /KONZEPT VOR TERMIN:/);
 });
 
 test("asks for a callback instead of continuing the pitch when the contact has no time", () => {

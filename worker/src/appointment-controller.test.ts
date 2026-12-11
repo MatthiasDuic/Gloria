@@ -7,6 +7,66 @@ import type { ConversationTurn } from "./pkv-conversation-controller.js";
 
 const freeSlots = "FREIE TERMIN-VORSCHLÄGE:\n- Mittwoch, 26. August um 11:00 Uhr\n- Donnerstag, 27. August um 15:30 Uhr";
 
+test("annual review keeps an earlier choice of mode through slot selection", () => {
+  const slots = "- Montag, 9. November um 08:30 Uhr\n- Donnerstag, 12. November um 10:00 Uhr";
+  for (const [answer, mode] of [["Digital bitte.", "Microsoft Teams"], ["Persönlich bitte.", "Beim Kunden vor Ort"]] as const) {
+    const turns: ConversationTurn[] = [
+      { role: "assistant", text: "Soll der Termin persönlich oder digital stattfinden?" },
+      { role: "user", text: answer },
+    ];
+    let result = advanceAppointmentRouting({}, turns, slots, true);
+    assert.equal(result.state.appointmentMode, mode);
+    assert.match(result.speechText || "", /vormittags oder nachmittags/);
+    turns.push({ role: "assistant", text: result.speechText! }, { role: "user", text: "Vormittags." });
+    result = advanceAppointmentRouting(result.state, turns, slots, true);
+    assert.equal(result.state.appointmentMode, mode);
+    turns.push({ role: "assistant", text: result.speechText! }, { role: "user", text: "Der erste passt." });
+    result = advanceAppointmentRouting(result.state, turns, slots, true);
+    assert.equal(result.readyToBook, true);
+    assert.equal(result.state.appointmentMode, mode);
+    assert.equal(decideAppointment({ turns, topicKind: "other", freeSlotsPrompt: slots, offeredSlots: result.state.appointmentOfferedSlots, selectedOfferedSlot: result.state.selectedAppointmentSlot, slotPhrase: result.state.selectedAppointmentSlot }).ok, true);
+  }
+});
+
+test("annual review does not treat an unclear or rejected mode as consent", () => {
+  for (const answer of ["Was ist digital?", "Nicht digital.", "Mhm."]) {
+    const result = advanceAppointmentRouting({}, [
+      { role: "assistant", text: "Soll der Termin persönlich oder digital stattfinden?" },
+      { role: "user", text: answer },
+    ], freeSlots, true);
+    assert.equal(result.state.appointmentMode, undefined);
+    assert.notEqual(result.readyToBook, true);
+  }
+});
+
+test("annual review retains an early time preference while asking for the missing mode", () => {
+  const slots = "- Montag, 9. November um 08:30 Uhr\n- Donnerstag, 12. November um 10:00 Uhr";
+  const turns: ConversationTurn[] = [
+    { role: "assistant", text: "Passt es Ihnen eher vormittags oder nachmittags?" },
+    { role: "user", text: "Vormittags." },
+  ];
+  let result = advanceAppointmentRouting({}, turns, slots, true);
+  assert.equal(result.state.appointmentPreference, "morning");
+  assert.equal(result.state.appointmentOfferedSlots, undefined);
+  turns.push({ role: "assistant", text: result.speechText! }, { role: "user", text: "Digital bitte." });
+  result = advanceAppointmentRouting(result.state, turns, slots, true);
+  assert.equal(result.state.appointmentMode, "Microsoft Teams");
+  assert.equal(result.state.appointmentOfferedSlots?.length, 2);
+});
+
+test("annual review does not retry a failed booking on an unrelated reply", () => {
+  const state = {
+    selectedAppointmentSlot: "Montag, 9. November um 08:30 Uhr",
+    appointmentOfferedSlots: ["Montag, 9. November um 08:30 Uhr", "Donnerstag, 12. November um 10:00 Uhr"],
+    appointmentMode: "Microsoft Teams" as const,
+  };
+  const result = advanceAppointmentRouting(state, [
+    { role: "assistant", text: "Der Termin ist noch nicht bestätigt." },
+    { role: "user", text: "Mhm." },
+  ], state.appointmentOfferedSlots.join("\n"), true);
+  assert.notEqual(result.readyToBook, true);
+});
+
 test("keeps a date chosen in words through a separate appointment-mode answer", () => {
   const offers = ["Montag, 30. November um 08:30 Uhr", "Donnerstag, 3. Dezember um 10:00 Uhr"];
   const calendar = offers.map((offer) => `- ${offer}`).join("\n");

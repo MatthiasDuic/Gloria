@@ -321,17 +321,38 @@ export type AppointmentRoutingState = {
   appointmentOfferedSlots?: string[];
   selectedAppointmentSlot?: string;
   appointmentMode?: AppointmentMode;
+  appointmentPreference?: AppointmentPreference;
 };
 
 export function advanceAppointmentRouting(
   state: AppointmentRoutingState,
   turns: ConversationTurn[],
   freeSlotsPrompt?: string,
+  modeFirst = false,
 ): { state: AppointmentRoutingState; speechText?: string; readyToBook?: boolean } {
   const latestUser = [...turns].reverse().find((turn) => turn.role === "user")?.text || "";
   const lastAssistant = [...turns].reverse().find((turn) => turn.role === "assistant")?.text || "";
   const modeSignal = analyzeAppointmentMode(latestUser);
-  const mode = modeSignal.mode;
+  const mode = modeSignal.mode || (modeFirst && !modeSignal.mentioned ? state.appointmentMode : undefined);
+  const modeQuestion = modeFirst
+    ? "Soll das Gespräch persönlich bei Ihnen vor Ort oder digital per Microsoft Teams stattfinden?"
+    : appointmentModeFollowUp("");
+  if (modeFirst && modeSignal.mode && !state.appointmentOfferedSlots?.length
+    && !state.selectedAppointmentSlot && /\b(?:termin|gespräch|jahresgespräch)\b/i.test(lastAssistant)) {
+    state = { ...state, appointmentMode: modeSignal.mode };
+  }
+  if (modeFirst && !state.appointmentOfferedSlots?.length && !state.selectedAppointmentSlot
+    && /(?:persönlich|persoenlich).*(?:digital|online)|(?:digital|online).*(?:persönlich|persoenlich)/i.test(lastAssistant)) {
+    if (!modeSignal.mode) return { state: { ...state, appointmentMode: undefined }, speechText: modeSignal.question ? appointmentModeFollowUp(latestUser) : modeQuestion };
+    const statedPreference = detectAppointmentPreference([{ role: "user", text: latestUser }]);
+    const preference = statedPreference !== "unknown" ? statedPreference : state.appointmentPreference || "unknown";
+    if (preference === "unknown") {
+      return { state: { ...state, appointmentMode: mode }, speechText: "Passt es Ihnen eher vormittags oder nachmittags?" };
+    }
+    const choices = getAppointmentOfferSlots(freeSlotsPrompt, preference);
+    if (choices.length < 2) return { state: { ...state, appointmentMode: mode }, speechText: "Für diesen Zeitraum finde ich gerade keine zwei passenden freien Termine. Käme für Sie auch ein anderer Zeitraum infrage?" };
+    return { state: { ...state, appointmentMode: mode, appointmentOfferedSlots: choices }, speechText: `Ich kann Ihnen ${choices[0]} oder ${choices[1]} anbieten. Welcher Termin passt Ihnen besser?` };
+  }
   if (state.selectedAppointmentSlot) {
     const rejected = rejectsOfferedAppointmentSelection(
       latestUser,
@@ -346,16 +367,21 @@ export function advanceAppointmentRouting(
     const revised = matchOfferedAppointmentSelection(latestUser, state.appointmentOfferedSlots || []);
     if (revised) {
       const nextState = { ...state, selectedAppointmentSlot: revised, appointmentMode: mode };
-      return mode ? { state: nextState, readyToBook: true } : { state: nextState, speechText: appointmentModeFollowUp("") };
+      return mode ? { state: nextState, readyToBook: true } : { state: nextState, speechText: modeQuestion };
     }
-    if (mode) return { state: { ...state, appointmentMode: mode }, readyToBook: true };
+    if (modeSignal.mode) return { state: { ...state, appointmentMode: modeSignal.mode }, readyToBook: true };
     if (modeSignal.mentioned) {
       return {
         state: { ...state, appointmentMode: undefined },
         speechText: appointmentModeFollowUp(latestUser),
       };
     }
-    return { state: { ...state, appointmentMode: undefined }, speechText: isUnclearSlotSelection(latestUser) ? appointmentModeFollowUp("") : undefined };
+    return {
+      state: { ...state, appointmentMode: modeFirst ? state.appointmentMode : undefined },
+      speechText: isUnclearSlotSelection(latestUser)
+        ? modeFirst && state.appointmentMode ? "Der Termin ist noch nicht bestätigt. Wie möchten Sie weiter vorgehen?" : modeQuestion
+        : undefined,
+    };
   }
   if (state.appointmentOfferedSlots?.length) {
     const selected = matchOfferedAppointmentSelection(latestUser, state.appointmentOfferedSlots);
@@ -371,12 +397,15 @@ export function advanceAppointmentRouting(
     if (mode) return { state: nextState, readyToBook: true };
     return {
       state: nextState,
-      speechText: modeSignal.mentioned ? appointmentModeFollowUp(latestUser) : appointmentModeFollowUp(""),
+      speechText: modeSignal.question ? appointmentModeFollowUp(latestUser) : modeQuestion,
     };
   }
   if (!/\b(?:vormittags?|nachmittags?)\s+oder\s+(?:eher\s+)?(?:vormittags?|nachmittags?)\b/i.test(lastAssistant)
     && (!/\b(?:vormittags?|nachmittags?)\b/i.test(lastAssistant) || !/termin/i.test(lastAssistant))) return { state };
   const preference = detectAppointmentPreference([{ role: "user", text: latestUser }]);
+  if (modeFirst && !mode && preference !== "unknown") {
+    return { state: { ...state, appointmentPreference: preference }, speechText: modeQuestion };
+  }
   const choices = getAppointmentOfferSlots(freeSlotsPrompt, preference);
   if (preference === "unknown") {
     return { state, speechText: "Passt Ihnen eher ein Termin am Vormittag oder am Nachmittag?" };

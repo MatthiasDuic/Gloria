@@ -26,7 +26,7 @@ import { classifyProviderFailure, markServiceOutage, type ProviderFailure } from
 import { advancePreparation, appointmentFarewellText, beginPreparation, createPreparationStateForCall, formatAmountForSpeech, FINAL_FAREWELL_TEXT, type PreparationState } from "./preparation-controller.js";
 import { RealtimeResponseController } from "./realtime-response-controller.js";
 import { newContext, type CallContext } from "./state.js";
-import { createVoiceProfile, detectTopicKind, isShortPkvTopic, usesNeutralHealthCostsWording } from "./topic-policy.js";
+import { createVoiceProfile, detectTopicKind, isAnnualReviewTopic, isShortPkvTopic, usesNeutralHealthCostsWording } from "./topic-policy.js";
 import { TelnyxPlayback } from "./telnyx-playback.js";
 import { hasUsableCallAssignment, loadTopicPolicy, topicPolicyToSystemPrompt } from "./topic-policy-prompt.js";
 import { GLORIA_CORE_INSTRUCTIONS } from "./gloria-core-instructions.js";
@@ -221,7 +221,8 @@ export function buildNoStrategyAcknowledgementInstruction(userText: string): str
   ].join(" ");
 }
 
-export function shouldOfferBasicInfoEmailAfterAppointmentRejection(previousAssistantText: string, userText: string): boolean {
+export function shouldOfferBasicInfoEmailAfterAppointmentRejection(previousAssistantText: string, userText: string, topic?: string): boolean {
+  if (isAnnualReviewTopic(topic)) return false;
   const askedAboutAppointmentInterest = /\b(?:orientierung(?:sgespr[aä]ch)?|termin|gespr[aä]ch)\b.{0,100}\b(?:interessant|sinnvoll)\b/i.test(previousAssistantText);
   const declinedAppointment = /^\s*(?:nein(?:[, ]+danke)?|ich denke (?:eher )?nicht|eher nicht)[.!?]*\s*$/i.test(userText);
   return askedAboutAppointmentInterest && declinedAppointment;
@@ -500,6 +501,7 @@ export function buildDecisionMakerIdentityQuestion(ctx: Pick<CallContext, "conta
 
 export function buildRealtimeInstructions(ctx: CallContext): string {
   const shortPkv = isShortPkvTopic(ctx.policyTopic || ctx.topic);
+  const annualReview = isAnnualReviewTopic(ctx.policyTopic || ctx.topic);
   const neutralHealthCosts = usesNeutralHealthCostsWording(ctx.policyTopic || ctx.topic);
   const addressedOwner = buildAddressedOwner(ctx);
   const target = ctx.contactName?.trim();
@@ -546,7 +548,16 @@ export function buildRealtimeInstructions(ctx: CallContext): string {
     `Du bist Gloria, die ${GLORIA_ROLE_LABEL} von ${addressedOwner} ${buildOwnerAffiliation(ctx)}, und telefonierst ausschließlich in diesem Auftrag.`,
     `DATENHERKUNFT: Fragt jemand, woher du die Nummer oder die Kontaktdaten hast oder wie ihr auf ihn kommt, antworte ehrlich und ohne Ausflüchte: '${buildDataSourceAnswer(ctx)}' Biete an, ihn auf Wunsch aus der Liste zu nehmen. Erfinde keine anderen Quellen.`,
     `Heute ist ${today}.`,
-  ].filter((line) => !shortPkv || !/^(?:WEICHER GESPRÄCHSÜBERGANG|THEMA VOR TERMIN|KONZEPT VOR TERMIN):/.test(line));
+  ].filter((line) => {
+    if ((shortPkv || annualReview) && /^(?:WEICHER GESPRÄCHSÜBERGANG|THEMA VOR TERMIN|KONZEPT VOR TERMIN):/.test(line)) return false;
+    if (annualReview && /^(?:EINWÄNDE:|KEINE ZEIT \/ RÜCKRUF:|TERMINBESTÄTIGUNG:|Einen Termin bestätigst du nur|Sage vor einem erfolgreichen confirm_appointment)/.test(line)) return false;
+    return true;
+  });
+
+  if (annualReview) {
+    parts.push("JAHRESGESPRÄCH: Betone persönliche Betreuung und Service statt Verkauf. Erkläre das Jahresgespräch kurz und frage nach Interesse. Nenne eine Gesprächsdauer von ungefähr 30 bis 60 Minuten. Bei klarer Ablehnung freundlich beenden; bei Zeitmangel nur mit Zustimmung einen Rückruf vereinbaren. Keine Gesundheitsdetails oder detaillierten Finanzdaten erfragen. Bei Interesse frage zuerst, ob das Gespräch persönlich beim Kunden vor Ort oder digital per Microsoft Teams stattfinden soll, dann nach der Zeitpräferenz. Nenne höchstens zwei tatsächlich freie Termine. Sage vor erfolgreicher Buchung nicht, dass der Termin reserviert oder bestätigt ist, und frage vorher keine Vorbereitungsdaten oder E-Mail-Adresse ab. Versprich keinen E-Mail-Versand oder Teams-Link. Stelle Vorbereitungsfragen nur nach erfolgreicher Buchung und ausdrücklicher Zustimmung.");
+    if (ctx.appointmentMode) parts.push(`Bereits gewählte Gesprächsform: ${ctx.appointmentMode}. Frage nicht erneut danach, außer die Person ändert ihre Wahl.`);
+  }
 
   if (shortPkv) {
     parts.push(`PKV-KURZABLAUF: Nenne direkt das Terminziel und den konkreten Anlass: "${SHORT_PKV_REASON}" Frage dann: "${SHORT_PKV_INTEREST_QUESTION}" Warte auf klares Interesse, bevor du nach Terminzeiten fragst. Ein bloßes Okay, eine Rückfrage oder eine Begrüßung ist keine Zustimmung. Keine Versicherungsannahme, Beitragsabfrage, Hochrechnung oder Beratung im Erstkontakt. Beantworte Rückfragen knapp und kehre nur bei Interesse zur Terminwahl zurück. Nach erfolgreicher Buchung führt ausschließlich der Worker die freiwilligen Vorbereitungsfragen nach ausdrücklicher Zustimmung durch.`);
@@ -591,8 +602,11 @@ export function buildRealtimeInstructions(ctx: CallContext): string {
     parts.push(`VERBINDLICHER SCHRITT VOR KONZEPT UND TERMIN: Nach dem weichen Einstieg und der ersten inhaltlichen Antwort zur Beitragsentwicklung ist zuerst dieser Schritt offen: ${requiredContributionStep} Überspringe die Beitragsfrage und die konkrete Zehn-Jahres-Rechnung nicht. Keine Terminfrage, keine Zeitpräferenz und kein Konzeptabschluss davor. Beantworte Kundenfragen zuerst; Zeitmangel, Ablehnung und der Wunsch, keinen Beitrag zu nennen, bleiben vorrangig. Biete nicht von dir aus an, die Beitragsangabe zu überspringen.`);
   }
   if (!ctx.confirmedSlotPhrase) {
-    parts.push(ctx.freeSlotsPrompt
-      ? `AKTUELLER KALENDERSTATUS UND TERMINAUSWAHL:\n${ctx.freeSlotsPrompt}\nNutze diese geprüften Slots für konkrete Angebote, sobald die fachlichen Auftragsschritte erledigt sind. Bei Vormittags- oder Nachmittagspräferenz biete zwei passende freie Optionen an verschiedenen Tagen an. Behaupte bei vorhandenen Slots nicht, es lägen keine freien Zeiten vor. Ein Kundenwunsch außerhalb der Liste wird vor Bestätigung ebenfalls auf tatsächliche Verfügbarkeit geprüft. Eine menschliche Übergabe ist kein Ersatz für die Kalenderprüfung und erfolgt nur auf ausdrücklichen Kundenwunsch.`
+    const calendarPrompt = annualReview
+      ? ctx.freeSlotsPrompt?.replace("Frage immer ZUERST nach Vormittag/Nachmittag-Praeferenz.", "Frage nach der Zeitpräferenz, nachdem die Gesprächsform geklärt ist.")
+      : ctx.freeSlotsPrompt;
+    parts.push(calendarPrompt
+      ? `AKTUELLER KALENDERSTATUS UND TERMINAUSWAHL:\n${calendarPrompt}\nNutze diese geprüften Slots für konkrete Angebote, sobald die fachlichen Auftragsschritte erledigt sind. Bei Vormittags- oder Nachmittagspräferenz biete zwei passende freie Optionen an verschiedenen Tagen an. Behaupte bei vorhandenen Slots nicht, es lägen keine freien Zeiten vor. Ein Kundenwunsch außerhalb der Liste wird vor Bestätigung ebenfalls auf tatsächliche Verfügbarkeit geprüft. Eine menschliche Übergabe ist kein Ersatz für die Kalenderprüfung und erfolgt nur auf ausdrücklichen Kundenwunsch.`
       : "KALENDER WIRD NOCH GELADEN: Noch keine Termine anbieten oder bestätigen. Fahre zunächst mit dem fachlichen Auftrag fort.");
   }
   if (ctx.confirmedSlotPhrase) {
@@ -1956,11 +1970,13 @@ export async function handleOpenAiRealtimeTelnyxStream(
     if (callbackStage === "asking_time" || callbackStage === "asked_again") {
       if (event.type === "clear_rejection") {
         callbackStage = "done";
+        if (isAnnualReviewTopic(currentContext.policyTopic || currentContext.topic)) currentContext.callbackAgreed = false;
         requestDeterministicSpeech(FINAL_FAREWELL_TEXT, { hangupAfterPlayback: true });
         return;
       }
-      const step = advanceCallback(callbackStage, transcript);
+      const step = advanceCallback(callbackStage, transcript, isAnnualReviewTopic(currentContext.policyTopic || currentContext.topic));
       callbackStage = step.stage;
+      if (step.callbackAgreed !== undefined) currentContext.callbackAgreed = step.callbackAgreed;
       log.info("realtime.callback_flow", { callSid: currentContext.callSid, stage: step.stage });
       requestDeterministicSpeech(step.speech, { hangupAfterPlayback: step.hangup });
       return;
@@ -1968,8 +1984,9 @@ export async function handleOpenAiRealtimeTelnyxStream(
     if (callbackStage === "inactive" && event.type !== "clear_rejection" && !currentContext.confirmedSlotPhrase) {
       const lastAssistantText = [...currentContext.transcript.slice(0, -1)].reverse().find((turn) => turn.role === "assistant")?.text || "";
       if (isNoTimeRequest(transcript, lastAssistantText)) {
-        const step = advanceCallback("inactive", transcript);
+        const step = advanceCallback("inactive", transcript, isAnnualReviewTopic(currentContext.policyTopic || currentContext.topic));
         callbackStage = step.stage;
+        if (step.callbackAgreed !== undefined) currentContext.callbackAgreed = step.callbackAgreed;
         log.info("realtime.callback_flow", { callSid: currentContext.callSid, stage: step.stage });
         requestDeterministicSpeech(step.speech, { hangupAfterPlayback: step.hangup });
         return;
@@ -2018,6 +2035,10 @@ export async function handleOpenAiRealtimeTelnyxStream(
       }
     }
     if (!shortPkv && shouldOfferBasicInfoEmailAfterAppointmentRejection(previousAssistantText, transcript)) {
+      if (!shouldOfferBasicInfoEmailAfterAppointmentRejection(previousAssistantText, transcript, currentContext.policyTopic || currentContext.topic)) {
+        requestDeterministicSpeech(FINAL_FAREWELL_TEXT, { hangupAfterPlayback: true });
+        return;
+      }
       basicInfoEmailOfferPending = true;
       requestDeterministicSpeech("Verstehe, dann kein Termin. Wäre stattdessen eine kurze E-Mail mit ein paar Basisinformationen für Sie interessant, falls das Thema später einmal relevant wird?");
       return;
@@ -2057,7 +2078,7 @@ export async function handleOpenAiRealtimeTelnyxStream(
       const appointmentPreferencePending = /\b(?:vormittags?|nachmittags?)\s+oder\s+(?:eher\s+)?(?:vormittags?|nachmittags?)\b/i.test(previousAssistantText)
         || /\b(?:eher\s+vormittags?|eher\s+nachmittags?)\b/i.test(previousAssistantText);
       const routing = event.type === "answer" || currentContext.selectedAppointmentSlot || appointmentPreferencePending
-        ? advanceAppointmentRouting(currentContext, currentContext.transcript, currentContext.freeSlotsPrompt)
+        ? advanceAppointmentRouting(currentContext, currentContext.transcript, currentContext.freeSlotsPrompt, isAnnualReviewTopic(currentContext.policyTopic || currentContext.topic))
         : { state: currentContext, speechText: undefined, readyToBook: false };
       Object.assign(currentContext, routing.state);
       if (routing.readyToBook) {

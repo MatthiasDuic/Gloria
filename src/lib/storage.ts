@@ -2063,6 +2063,10 @@ export async function storeCallReport(payload: {
     }
   }
 
+  if (payload.outcome === "Termin" && payload.topic.trim().toLocaleLowerCase() === "outbound bestandskunden (jahresgespräch)"
+    && (!payload.appointmentAt || !resolvedUserId || !callSid || !isDatabaseUrlConfigured())) {
+    throw new Error("Das Jahresgespräch kann ohne Termin, Anrufzuordnung und Datenbank nicht zuverlässig gebucht werden.");
+  }
   if (payload.outcome === "Termin" && payload.appointmentAt && resolvedUserId && callSid) {
     if (!await reserveCallAppointment(resolvedUserId, callSid, payload.appointmentAt)) {
       throw new Error("Der Termin ist inzwischen belegt und wurde nicht gebucht.");

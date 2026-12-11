@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calendarBusySlots, calendarEntryEnd, getCalendarEntryColor, layoutCalendarDay } from "./calendar-view";
+import { calendarBusySlots, calendarBusySlotsIncludingReports, calendarEntryEnd, getCalendarEntryColor, layoutCalendarDay } from "./calendar-view";
 import { buildUnifiedCalendarEntries, type CrmCalendarEntry } from "./crm-helpers";
 import type { DashboardData } from "./types";
 
@@ -50,6 +50,21 @@ test("active reservations are busy, expired reservations and callbacks are not",
   assert.equal(Date.parse(slots[0].end) - Date.parse(slots[0].start), 90 * 60_000);
   assert.equal(slots[1].end, block.endAt);
   assert.equal(calendarEntryEnd(callback) - Date.parse(callback.at), 15 * 60_000);
+});
+
+test("private-customer appointments remain busy even when omitted from the visible CRM calendar", () => {
+  const at = new Date(2026, 9, 14, 9).toISOString();
+  const reports: DashboardData["reports"] = [{
+    id: "private-report", leadId: "private-lead", company: "Kunde", topic: "Jahresgespräch",
+    summary: "", outcome: "Termin", conversationDate: at, appointmentAt: at,
+    attempts: 1, recordingConsent: false, emailedTo: "",
+  }];
+  const now = new Date(2026, 9, 14, 8).getTime();
+  const slots = calendarBusySlotsIncludingReports([], reports, now);
+  assert.equal(slots.length, 1);
+  assert.equal(Date.parse(slots[0].start), Date.parse(at));
+  assert.equal(Date.parse(slots[0].end) - Date.parse(at), 90 * 60_000);
+  assert.equal(calendarBusySlotsIncludingReports([appointment("visible", 9)], reports, now).length, 1);
 });
 
 test("own entries are user-scoped, analog or magenta, and never call reports", () => {

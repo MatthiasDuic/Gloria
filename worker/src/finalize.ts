@@ -347,7 +347,11 @@ export async function postReport(ctx: CallContext): Promise<void> {
   const hasVoicemail = ctx.detectedVoicemail
     || ctx.transcript.some((turn) => turn.role === "user" && classifyInboundSpeech(turn.text) === "voicemail");
   const extracted = hasVoicemail || ctx.humanContactDetected === false ? null : await extractReport(ctx);
-  const resolvedExtraction = extracted || buildFallbackExtraction(ctx);
+  let resolvedExtraction = extracted || buildFallbackExtraction(ctx);
+  if (ctx.callbackAgreed === false) {
+    const fallback = buildFallbackExtraction(ctx);
+    resolvedExtraction = { ...fallback, summary: `${fallback.summary} Ein Rückruf wurde nicht vereinbart.` };
+  }
 
   if (!extracted) {
     log.warn("finalize.no_llm_extraction_fallback", {

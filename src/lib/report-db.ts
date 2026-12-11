@@ -182,10 +182,6 @@ export async function reserveCallAppointment(userId: string, callSid: string, st
   if (!Number.isFinite(start) || start <= Date.now()) return false;
   const endAt = new Date(start + 90 * 60_000).toISOString();
   const database = await getDatabasePool();
-  await database.query(`CREATE TABLE IF NOT EXISTS gloria_booking_holds (
-    user_id TEXT NOT NULL, call_sid TEXT NOT NULL, start_at TIMESTAMPTZ NOT NULL,
-    end_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (user_id, call_sid))`);
   const client = await database.connect();
   try {
     await client.query("BEGIN");
@@ -1054,6 +1050,11 @@ async function initializeSchema() {
       payload JSONB NOT NULL
     );
     CREATE INDEX IF NOT EXISTS gloria_calendar_events_user_idx ON gloria_calendar_events (user_id);
+    CREATE TABLE IF NOT EXISTS gloria_booking_holds (
+      user_id TEXT NOT NULL, call_sid TEXT NOT NULL, start_at TIMESTAMPTZ NOT NULL,
+      end_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ NOT NULL,
+      PRIMARY KEY (user_id, call_sid)
+    );
   `);
 
   schemaReady = true;
@@ -1413,16 +1414,39 @@ export async function readCalendarEventsFromPostgres(userId: string): Promise<Ca
   return result.rows.map((row) => row.payload);
 }
 
+export class CalendarBookingInProgressError extends Error {
+  constructor() {
+    super("Für diesen Zeitraum wird gerade ein Gesprächstermin gebucht. Bitte prüfen Sie den Kalender erneut.");
+  }
+}
+
 export async function saveCalendarEventToPostgres(event: CalendarEvent): Promise<boolean> {
   if (!shouldUsePostgres()) return false;
   await ensureSchema();
-  const result = await getPool().query(
-    `INSERT INTO gloria_calendar_events (id, user_id, payload) VALUES ($1,$2,$3::jsonb)
-     ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload WHERE gloria_calendar_events.user_id = EXCLUDED.user_id`,
-    [event.id, event.userId, JSON.stringify(event)],
-  );
-  if (!result.rowCount) throw new Error("Kalendereintrag konnte nicht aktualisiert werden.");
-  return true;
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`appointment:${event.userId}`]);
+    const holds = await client.query(
+      `SELECT 1 FROM gloria_booking_holds WHERE user_id = $1 AND expires_at > NOW()
+       AND start_at < $3::timestamptz AND end_at > $2::timestamptz LIMIT 1`,
+      [event.userId, event.startAt, event.endAt],
+    );
+    if (holds.rows.length) throw new CalendarBookingInProgressError();
+    const result = await client.query(
+      `INSERT INTO gloria_calendar_events (id, user_id, payload) VALUES ($1,$2,$3::jsonb)
+       ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload WHERE gloria_calendar_events.user_id = EXCLUDED.user_id`,
+      [event.id, event.userId, JSON.stringify(event)],
+    );
+    if (!result.rowCount) throw new Error("Kalendereintrag konnte nicht aktualisiert werden.");
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function deleteCalendarEventFromPostgres(id: string, userId: string): Promise<boolean | null> {

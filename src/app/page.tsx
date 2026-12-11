@@ -68,7 +68,7 @@ const TOPIC_CATEGORY_DEFINITIONS: TopicCategoryDefinition[] = [
   },
   {
     label: "Outbound Telefonie - Bestandskunden",
-    topics: ["Outbound Bestandskunden (Jahresgespraech)"],
+    topics: ["Outbound Bestandskunden (Jahresgespräch)"],
   },
   {
     label: "Inbound Telefonie",
@@ -591,46 +591,6 @@ function getRecommendedTopicPolicyPreset(topic: Topic): Partial<TopicPolicyConfi
         "- Schuldzuweisungen oder technische Zusagen ohne Werkstattfreigabe.",
       ].join("\n"),
       transferHandling: "Bei Bewertung 1-3 oder expliziter Beschwerde immer einen Rueckruf-Task erstellen und Prioritaet mitgeben. Bei akuter Verunsicherung aktiv menschliche Uebergabe anbieten.",
-    };
-  }
-
-  if (normalized === "outbound bestandskunden (jahresgespraech)") {
-    return {
-      callObjective: "Einen Termin fuer ein kurzes Jahresgespraech oder einen Vertragscheck vereinbaren; falls nicht moeglich eine verbindliche Wiedervorlage setzen.",
-      behavior: [
-        "Persoenlich, wertschätzend und auf Augenhoehe sprechen.",
-        "Bestehende Beziehung anerkennen und den Nutzen eines kurzen Checks klar machen.",
-        "Mit Auswahlfragen terminieren statt offenem Druck.",
-      ].join("\n"),
-      conversationGuardrails: [
-        "Kein harter Verkaufston, Fokus auf Betreuung und Aktualitaet.",
-        "Bei Zeitmangel aktiv Mini-Termin (10-15 Minuten) anbieten.",
-        "Wenn aktuell kein Bedarf genannt wird, trotzdem Mehrwert des Jahreschecks kurz begruenden.",
-      ].join("\n"),
-      requiredData: [
-        "Passt Ihnen eher Anfang oder Ende naechster Woche?",
-        "Bevorzugen Sie Telefon, Video oder persoenlich?",
-        "Welche E-Mail-Adresse sollen wir fuer die Bestaetigung nutzen?",
-        "Gibt es ein Thema, das Herr Duic im Termin besonders vorbereiten soll?",
-      ].join("\n"),
-      proofPoints: [
-        "Bei vielen Kunden aendern sich innerhalb eines Jahres Lebenssituation, Einkommen oder Leistungswuensche spuerbar.",
-        "Ein 10-15-Minuten-Check verhindert haeufig, dass veraltete Vertragsstaende unbemerkt bleiben.",
-      ].join("\n"),
-      objectionResponses: [
-        "Ich habe keine Zeit: Verstehe ich gut. Wir halten es bewusst kurz - 10 Minuten reichen fuer einen klaren Abgleich.",
-        "Kein Bedarf: Kann gut sein. Genau deshalb machen wir den Jahrescheck: einmal bestaetigen, dass alles weiterhin passt.",
-        "Bitte spaeter: Gerne. Welcher Tag passt Ihnen fuer eine verbindliche Wiedervorlage am besten?",
-      ].join("\n"),
-      knowledge: [
-        "ERLAUBT:",
-        "- Jahrescheck als Serviceleistung und Qualitaetssicherung positionieren.",
-        "- Nutzen ueber Aktualitaet, Absicherung und Planbarkeit kommunizieren.",
-        "",
-        "VERBOTEN:",
-        "- Abschlussdruck oder Angstkommunikation.",
-      ].join("\n"),
-      transferHandling: commonTransfer,
     };
   }
 
@@ -3706,6 +3666,32 @@ export default function HomePage() {
                       <p className="subtle">
                         Gib Gloria einen konkreten Auftrag. Sie nutzt das Fachwissen als Grundlage und führt das Gespräch passend zur Reaktion des Gegenübers – nicht als abgelesenes Skript.
                       </p>
+                      {detailTopic === "Outbound Bestandskunden (Jahresgespräch)" ? (
+                        <div className="top-gap">
+                          <button type="button" className="btn ghost" disabled={busy || sharedCampaignReadOnly} onClick={() => {
+                            const preset = topicPolicyDefaults.find((policy) => policy.id === "skript-outbound-bestandskunden-jahresgespraech");
+                            if (!preset || !window.confirm("Die Jahresgespräch-Vorlage ersetzt die bisherigen Gesprächsanweisungen im Entwurf. Wissensquellen bleiben erhalten. Erst „Kampagne speichern“ übernimmt die Änderung. Fortfahren?")) return;
+                            setDraftScripts((current) => {
+                              const existing = current[detailTopic];
+                              return { ...current, [detailTopic]: {
+                                ...buildDraftFromPreset(detailTopic),
+                                ...preset,
+                                id: existing.id,
+                                topic: existing.topic,
+                                sourceTopic: existing.sourceTopic,
+                                knowledgeSources: existing.knowledgeSources || [],
+                                knowledgeContent: existing.knowledgeContent,
+                                knowledgeFetchedAt: existing.knowledgeFetchedAt,
+                                knowledgeFetchError: existing.knowledgeFetchError,
+                              } };
+                            });
+                            setSaveStatus(null);
+                          }}>Neue Jahresgespräch-Vorlage laden</button>
+                          <p className="subtle">Lädt die Vorlage nur in den Entwurf. Vorhandene Kundendaten und Gesprächsberichte bleiben unverändert.</p>
+                          <p className="subtle"><strong>Gesprächsablauf und Terminvereinbarung:</strong> Die Vorgaben stehen im Auftrag und in den Gesprächsregeln unten. Der Kalender blockiert 90 Minuten einschließlich möglicher Wegezeit; das Gespräch selbst dauert etwa 30 bis 60 Minuten.</p>
+                          <p className="subtle"><strong>Gesprächsdokumentation:</strong> Ergebnis, Zusammenfassung, vereinbarter Termin und Gesprächsform werden im vorhandenen Gesprächsreport festgehalten. Vorbereitungsangaben erscheinen in der Gesprächszusammenfassung beziehungsweise im Protokoll.</p>
+                        </div>
+                      ) : null}
                       <div className="playbook-grid">
                         <label>
                           Kampagnenname

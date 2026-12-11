@@ -1,6 +1,7 @@
 import type { ConversationTurn } from "./pkv-conversation-controller.js";
 import type { AppointmentMode } from "./appointment-controller.js";
 import { detectGenderFromName } from "./name-salutation.js";
+import { isAnnualReviewTopic } from "./topic-policy.js";
 
 
 export const FINAL_FAREWELL_TEXT = "Vielen Dank für das Gespräch. Auf Wiederhören.";
@@ -9,6 +10,9 @@ const APPOINTMENT_EMAIL_PATTERN = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z0-9][a-z0-9-]
 export type AppointmentConfirmationOwner = {
   ownerRealName?: string;
   appointmentMode?: AppointmentMode;
+  topic?: string;
+  policyTopic?: string;
+  confirmedSlotPhrase?: string;
 };
 
 /** Spoken advisor reference like "Herr Duic" (nominative) / "Herrn Duic" (dative), consistent with Gloria's introduction. */
@@ -25,12 +29,18 @@ function appointmentAdvisor(owner: AppointmentConfirmationOwner): string {
   return advisorReference(owner) || "Ihre Ansprechperson";
 }
 
-function appointmentEmailQuestion(complete = false): string {
+function appointmentEmailQuestion(complete = false, annualReview = false): string {
+  if (annualReview) return `Möchten Sie für die Terminbestätigung eine ${complete ? "vollständige " : ""}E-Mail-Adresse angeben?`;
   return `Damit Sie die Terminbestätigung per E-Mail erhalten, brauche ich noch Ihre ${complete ? "vollständige " : ""}E-Mail-Adresse.`;
 }
 
 // Gloria versendet selbst nichts; der Benutzer schickt die Bestätigung (bei Teams mit Meeting-Link) manuell.
 export function appointmentFarewellText(owner: AppointmentConfirmationOwner = {}): string {
+  if (isAnnualReviewTopic(owner.policyTopic || owner.topic)) {
+    const when = owner.confirmedSlotPhrase ? ` ${owner.confirmedSlotPhrase}` : "";
+    const mode = owner.appointmentMode === "Microsoft Teams" ? " digital per Microsoft Teams" : owner.appointmentMode === "Beim Kunden vor Ort" ? " persönlich bei Ihnen" : "";
+    return `Der Termin${when}${mode} ist eingetragen. Vielen Dank für das Gespräch. Auf Wiederhören.`;
+  }
   const advisor = advisorReference(owner, true);
   const sender = advisor ? ` von ${advisor}` : "";
   const linkHint = owner.appointmentMode === "Microsoft Teams" ? " Darin ist auch der Link zum Teams-Meeting enthalten." : "";
@@ -93,6 +103,8 @@ export type PreparationState = {
   emailRetryCount?: number;
   emailSkipOffered?: boolean;
   appointmentMode?: AppointmentMode;
+  topic?: string;
+  confirmedSlotPhrase?: string;
 };
 
 export type PreparationTransition = {
@@ -115,6 +127,7 @@ export function createPreparationState(policy: PreparationPolicy | null = null):
   return {
     stage: "inactive",
     questions: buildPreparationQuestions(policy),
+    topic: policy?.topic,
     consentRetryCount: 0,
     questionRetryCount: 0,
   };
@@ -226,9 +239,9 @@ export function beginPreparation(
   turns: ConversationTurn[],
   appointmentMode?: AppointmentMode,
 ): PreparationTransition {
-  const state: PreparationState = { ...initialState, appointmentMode: appointmentMode ?? initialState.appointmentMode };
+  const state: PreparationState = { ...initialState, appointmentMode: appointmentMode ?? initialState.appointmentMode, confirmedSlotPhrase };
   const confirmation = `Der Termin ${confirmedSlotPhrase} ist bestätigt.`;
-  const emailQuestion = appointmentEmailQuestion();
+  const emailQuestion = appointmentEmailQuestion(false, isAnnualReviewTopic(state.topic));
   if (state.questions.length === 0) {
     return {
       state: { ...state, stage: "awaiting_email" },
@@ -263,8 +276,12 @@ export function advancePreparation(
   turns: ConversationTurn[],
   owner: AppointmentConfirmationOwner = {},
 ): PreparationTransition {
-  const emailQuestion = appointmentEmailQuestion();
+  const annualReview = isAnnualReviewTopic(state.topic);
+  const emailQuestion = appointmentEmailQuestion(false, annualReview);
   const advisor = appointmentAdvisor(owner);
+  const openPoints = annualReview
+    ? `${advisor} bespricht offene Punkte gern mit Ihnen im Termin.`
+    : `${advisor} klärt die offenen Punkte dann gern persönlich mit Ihnen im Termin.`;
   if (state.stage !== "inactive" && state.stage !== "completed" && state.stage !== "declined"
     && isPreparationExitRequest(userText)) {
     const farewell = "In Ordnung. Die Vorbereitung beenden wir hier. Der bereits bestätigte Termin bleibt bestehen. Vielen Dank für das Gespräch. Auf Wiederhören.";
@@ -279,14 +296,14 @@ export function advancePreparation(
     if (consent === "declined") {
       return {
         state: { ...state, stage: "awaiting_email", currentQuestionIndex: undefined },
-        instruction: `Akzeptiere die Absage an die Vorbereitungsfragen ohne Nachfassen. Sage exakt: '${advisor} klärt die offenen Punkte dann gern persönlich mit Ihnen im Termin. ${emailQuestion}'`,
-        speechText: `${advisor} klärt die offenen Punkte dann gern persönlich mit Ihnen im Termin. ${emailQuestion}`,
+        instruction: `Akzeptiere die Absage an die Vorbereitungsfragen ohne Nachfassen. Sage exakt: '${openPoints} ${emailQuestion}'`,
+        speechText: `${openPoints} ${emailQuestion}`,
       };
     }
     if (consent === "unknown") {
       const retries = (state.consentRetryCount || 0) + 1;
       if (retries >= 2) {
-        const skip = `${advisor} klärt die offenen Punkte dann gern persönlich mit Ihnen im Termin. ${emailQuestion}`;
+        const skip = `${openPoints} ${emailQuestion}`;
         return {
           state: { ...state, consentRetryCount: retries, stage: "awaiting_email", currentQuestionIndex: undefined },
           instruction: `Die Zustimmung blieb unklar. Beginne keine Vorbereitungsfragen. Sage exakt: '${skip}'`,
@@ -332,8 +349,8 @@ export function advancePreparation(
       }
       return {
         state: { ...state, stage: "awaiting_email", currentQuestionIndex: undefined, followUpQuestion: undefined },
-        instruction: `Akzeptiere das Nein ohne Nachfassen. Sage exakt: '${advisor} klärt die offenen Punkte dann gern persönlich mit Ihnen im Termin. ${emailQuestion}'`,
-        speechText: `${advisor} klärt die offenen Punkte dann gern persönlich mit Ihnen im Termin. ${emailQuestion}`,
+        instruction: `Akzeptiere das Nein ohne Nachfassen. Sage exakt: '${openPoints} ${emailQuestion}'`,
+        speechText: `${openPoints} ${emailQuestion}`,
       };
     }
     if (state.followUpQuestion) {
@@ -435,7 +452,9 @@ export function advancePreparation(
         || /\b(?:möchte|moechte|will)\s+ich\s+keine?\s+e-?mail\b/i.test(userText)
         || /\bkeine\s+e-?mail-adresse\b/i.test(userText)
         || state.emailSkipOffered) {
-        const farewell = noEmailFarewell();
+        const farewell = annualReview
+          ? appointmentFarewellText({ ...owner, topic: state.topic, appointmentMode: state.appointmentMode, confirmedSlotPhrase: state.confirmedSlotPhrase })
+          : noEmailFarewell();
         return {
           state: { ...state, stage: "completed", currentQuestionIndex: undefined },
           instruction: `Akzeptiere, dass keine E-Mail-Adresse genannt wird. Sage exakt: '${farewell}' Behaupte nicht, eine E-Mail zu senden.`,
@@ -445,14 +464,14 @@ export function advancePreparation(
       const retries = (state.emailRetryCount || 0) + 1;
       const completeEmailQuestion = retries >= 2
         ? "Die E-Mail-Adresse ist freiwillig. Möchten Sie sie nennen oder die Angabe überspringen?"
-        : appointmentEmailQuestion(true);
+        : appointmentEmailQuestion(true, annualReview);
       return {
         state: { ...state, emailRetryCount: retries, emailSkipOffered: retries >= 2 },
         instruction: `Sage ausschließlich: '${completeEmailQuestion}'`,
         speechText: completeEmailQuestion,
       };
     }
-    const farewell = appointmentFarewellText({ ...owner, appointmentMode: state.appointmentMode ?? owner.appointmentMode });
+    const farewell = appointmentFarewellText({ ...owner, topic: state.topic || owner.topic, confirmedSlotPhrase: state.confirmedSlotPhrase, appointmentMode: state.appointmentMode ?? owner.appointmentMode });
     return {
       state: { ...state, stage: "completed", currentQuestionIndex: undefined, emailRetryCount: 0 },
       instruction: `Nimm die E-Mail-Adresse an. Sage exakt: '${farewell}' Danach rufe end_call auf. Stelle keine weitere Frage.`,

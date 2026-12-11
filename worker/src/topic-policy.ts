@@ -1,5 +1,9 @@
 export type TopicKind = "pkv" | "commercial" | "energy" | "retirement" | "generic";
 
+export function isAnnualReviewTopic(topic?: string): boolean {
+  return /^outbound bestandskunden \(jahresgespräch\)$/i.test(topic?.trim() || "");
+}
+
 export function isShortPkvTopic(topic?: string): boolean {
   return /^pkv\s+kurz$/i.test(topic?.trim() || "");
 }

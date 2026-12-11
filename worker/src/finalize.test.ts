@@ -239,6 +239,47 @@ test("a reached contact who hangs up is not reported as booked without a stored 
   }
 });
 
+test("a declined annual-review callback cannot become a follow-up through model extraction", async () => {
+  const dispatcher = getGlobalDispatcher();
+  const agent = new MockAgent();
+  agent.disableNetConnect();
+  const oldBase = process.env.APP_BASE_URL;
+  const oldToken = process.env.APP_INTERNAL_TOKEN;
+  const oldOpenAiKey = process.env.OPENAI_API_KEY;
+  process.env.APP_BASE_URL = "https://finalize.test";
+  process.env.APP_INTERNAL_TOKEN = "test-token";
+  process.env.OPENAI_API_KEY = "test-key";
+  setGlobalDispatcher(agent);
+  const posts: Array<Record<string, unknown>> = [];
+  agent.get("https://api.openai.com").intercept({ path: "/v1/chat/completions", method: "POST" }).reply(200, {
+    choices: [{ message: { content: JSON.stringify({ outcome: "Wiedervorlage", nextCallAt: "2099-12-03T10:00:00+01:00", summary: "Rückruf vereinbart." }) } }],
+  });
+  agent.get("https://finalize.test").intercept({ path: "/api/calls/webhook", method: "POST" }).reply((options) => {
+    posts.push(JSON.parse(String(options.body)) as Record<string, unknown>);
+    return { statusCode: 200, data: { ok: true } };
+  }).times(2);
+  try {
+    const ctx = newContext({ callSid: "annual-no-callback", streamSid: "test", userId: "test-user", company: "Test", topic: "Outbound Bestandskunden (Jahresgespräch)", humanContactDetected: true, callbackAgreed: false });
+    ctx.transcript.push(
+      { role: "user", text: "Ich habe keine Zeit.", at: 1_000 },
+      { role: "assistant", text: "Wann dürfte ich Sie noch einmal erreichen?", at: 2_000 },
+      { role: "user", text: "Nein, danke.", at: 3_000 },
+    );
+    await postReport(ctx);
+    assert.equal(posts[1].outcome, "Gespräch abgebrochen");
+    assert.equal(posts[1].nextCallAt, undefined);
+    assert.equal(posts[1].followUpPlanned, false);
+    assert.doesNotMatch(String(posts[1].summary), /Rückruf vereinbart/);
+    agent.assertNoPendingInterceptors();
+  } finally {
+    setGlobalDispatcher(dispatcher);
+    if (oldBase === undefined) delete process.env.APP_BASE_URL; else process.env.APP_BASE_URL = oldBase;
+    if (oldToken === undefined) delete process.env.APP_INTERNAL_TOKEN; else process.env.APP_INTERNAL_TOKEN = oldToken;
+    if (oldOpenAiKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldOpenAiKey;
+    await agent.close();
+  }
+});
+
 test("a failed preliminary post still queues the full final report and a skipped response is not delivery", async () => {
   const dispatcher = getGlobalDispatcher();
   const agent = new MockAgent();

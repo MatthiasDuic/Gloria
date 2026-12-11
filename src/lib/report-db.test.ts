@@ -3,7 +3,7 @@ import { mock, test } from "node:test";
 import { Pool } from "pg";
 import type { Lead } from "./types";
 import { MAX_CONCURRENT_OUTBOUND_CALLS } from "./outbound-call-queue-constants";
-import { reserveCallAppointment } from "./report-db";
+import { reserveCallAppointment, saveCalendarEventToPostgres } from "./report-db";
 import { globalJobQueue } from "./job-queue";
 import { isDoNotCallRequest, isPhoneNumberSuppressed, suppressPhoneNumber } from "./call-safety";
 
@@ -521,6 +521,37 @@ test("appointment reservations serialize per owner and reject occupied intervals
     assert.equal(statements.filter((sql) => sql.includes("INSERT INTO gloria_booking_holds")).length, 1);
     assert.ok(statements.findIndex((sql) => sql.includes("pg_advisory_xact_lock")) < statements.findIndex((sql) => sql.includes("AS busy WHERE")));
     assert.equal(statements.at(-1), "ROLLBACK");
+  } finally {
+    mock.restoreAll();
+    if (previous === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previous;
+  }
+});
+
+test("calendar writes share the booking lock and reject a concurrent appointment hold", async () => {
+  const previous = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = "postgres://localhost/gloria-test";
+  const statements: string[] = [];
+  let blocked = true;
+  mock.method(Pool.prototype, "query", async () => ({ rows: [], rowCount: 0 }));
+  mock.method(Pool.prototype, "connect", async () => ({
+    query: async (sql: string) => {
+      statements.push(sql);
+      if (sql.includes("SELECT 1 FROM gloria_booking_holds")) return { rows: blocked ? [{}] : [], rowCount: blocked ? 1 : 0 };
+      return { rows: [], rowCount: 1 };
+    },
+    release: () => undefined,
+  }));
+  try {
+    const event = { id: "event", userId: "owner", type: "block" as const, title: "Test", startAt: "2030-01-01T10:00:00Z", endAt: "2030-01-01T11:00:00Z", createdAt: "2026-01-01T00:00:00Z" };
+    await assert.rejects(saveCalendarEventToPostgres(event), /gerade ein Gesprächstermin gebucht/);
+    assert.equal(statements.at(-1), "ROLLBACK");
+    assert.ok(!statements.some((sql) => sql.includes("INSERT INTO gloria_calendar_events")));
+    statements.length = 0;
+    blocked = false;
+    assert.equal(await saveCalendarEventToPostgres(event), true);
+    assert.ok(statements.findIndex((sql) => sql.includes("pg_advisory_xact_lock")) < statements.findIndex((sql) => sql.includes("SELECT 1 FROM gloria_booking_holds")));
+    assert.equal(statements.at(-1), "COMMIT");
   } finally {
     mock.restoreAll();
     if (previous === undefined) delete process.env.DATABASE_URL;

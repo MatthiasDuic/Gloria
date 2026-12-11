@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionUserFromRequest } from "@/lib/request-auth";
 import { deleteCalendarEvent, listCalendarEvents, saveCalendarEvent } from "@/lib/storage";
+import { CalendarBookingInProgressError } from "@/lib/report-db";
 import { z } from "zod";
 
 const inputSchema = z.object({
@@ -44,6 +45,7 @@ export async function POST(request: Request) {
     const event = await saveCalendarEvent(user.id, { type: input.type, title: input.title, startAt, endAt, note: input.note }, input.id);
     return NextResponse.json({ ok: true, event });
   } catch (error) {
+    if (error instanceof CalendarBookingInProgressError) return NextResponse.json({ error: error.message }, { status: 409 });
     console.error("calendar/events POST failed:", error);
     return NextResponse.json({ error: "Kalendereintrag konnte nicht gespeichert werden." }, { status: 503 });
   }

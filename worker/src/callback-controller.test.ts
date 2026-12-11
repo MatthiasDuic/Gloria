@@ -2,6 +2,22 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { advanceCallback, classifyCallbackDirection, classifyCallbackNumberReply, confirmsCallbackHandoff, extractCallbackTimePhrase, formatCallbackPhoneForSpeech, isCallbackNumberRequest, isNoTimeRequest, needsTimeToWriteCallbackNumber } from "./callback-controller.js";
 
+test("annual-review callback requires the customer's agreement rather than guessing a time", () => {
+  const first = advanceCallback("inactive", "Ich habe keine Zeit, morgen habe ich einen Termin.", true);
+  assert.equal(first.stage, "asking_time");
+  assert.doesNotMatch(first.speech, /wie besprochen/);
+  const declined = advanceCallback(first.stage, "Nein, danke.", true);
+  assert.equal(declined.hangup, true);
+  assert.doesNotMatch(declined.speech, /melde ich mich/);
+  const unclear = advanceCallback(first.stage, "Mhm", true);
+  const ended = advanceCallback(unclear.stage, "Mhm", true);
+  assert.equal(ended.hangup, true);
+  assert.doesNotMatch(ended.speech, /melde ich mich/);
+  const agreed = advanceCallback(first.stage, "Morgen Vormittag bitte.", true);
+  assert.equal(agreed.hangup, true);
+  assert.match(agreed.speech, /morgen Vormittag/i);
+});
+
 test("recognizes requests to leave the caller's number without confusing them with the recipient's number", () => {
   for (const text of [
     "Nein, Herr Lichtenberg ist gerade nicht da, aber wenn Sie mir eine Nummer hinterlassen, die ich mir aufschreiben kann, dann wird er Sie gleich zurückrufen, sobald er wieder da ist.",
