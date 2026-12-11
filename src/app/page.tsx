@@ -3204,22 +3204,28 @@ export default function HomePage() {
               Manuelle Reports löschen
             </button>
           </div>
-          {reportRows.length === 0 ? <p className="subtle">Noch keine Gesprächsreports vorhanden.</p> : <div style={{ overflowX: "auto" }}><table>
-            <thead><tr><th>Kontakt</th><th>Ergebnis</th><th>Gespräch</th><th>Nächste Aktion</th><th>Zusammenfassung</th><th></th></tr></thead>
-            <tbody>{reportRows.map((report) => {
+          {reportRows.length === 0 ? <p className="subtle">Noch keine Gesprächsreports vorhanden.</p> : <ul className="call-report-list" aria-label="Gesprächsreports">
+            {reportRows.map((report) => {
               const callback = manualCallbacks.find((entry) => report.leadId ? entry.leadId === report.leadId : entry.reportId === report.id);
               const nextAt = report.appointmentAt || callback?.at || report.nextCallAt;
               const followUp = report.appointmentAt ? "Termin" : nextAt ? "Rückruf" : "Abgeschlossen";
-              return <tr key={report.id}>
-                <td><strong>{report.company}</strong><div className="subtle">{report.contactName || "Kein Ansprechpartner"}</div><div className="subtle">{report.topic}</div></td>
-                <td><span className={`status ${report.outcome === "Absage" ? "absage" : report.outcome === "Wiedervorlage" ? "wiedervorlage" : ""}`} title={formatOutcomeLabel(report.outcome)}>{formatReportResult(report)}</span></td>
-                <td><strong>{formatDate(report.conversationDate)}</strong><div className="subtle">{report.attempts} Versuch{report.attempts === 1 ? "" : "e"}</div></td>
-                <td><strong>{followUp}</strong><div className="subtle">{nextAt ? formatDate(nextAt) : "Keine Aktion offen"}</div></td>
-                <td style={{ minWidth: 260, maxWidth: 380 }}><span className="subtle">{(report.summary || "Keine Zusammenfassung verfügbar.").replace(/---\s*GESPRAECHSPROTOKOLL[\s\S]*$/i, "").slice(0, 220)}{report.summary.length > 220 ? " ..." : ""}</span></td>
-                <td><div className="row" style={{ gap: 6, flexWrap: "nowrap" }}><button className="btn ghost" style={{ fontSize: "0.82rem", padding: "5px 10px", whiteSpace: "nowrap" }} onClick={() => setSelectedReport(report)}>Details</button><button className="btn danger" style={{ fontSize: "0.82rem", padding: "5px 10px", whiteSpace: "nowrap" }} onClick={() => void deleteReport(report.id)} disabled={busy} title="Report löschen">🗑</button></div></td>
-              </tr>;
-            })}</tbody>
-          </table></div>}
+              const summary = (report.summary || "Keine Zusammenfassung verfügbar.").replace(/---\s*GESPRAECHSPROTOKOLL[\s\S]*$/i, "").trim();
+              return <li className="call-report-item" key={report.id}>
+                <div className="call-report-contact">
+                  <strong title={report.company}>{report.company}</strong>
+                  <span title={`${report.contactName || "Kein Ansprechpartner"} · ${report.topic}`}>{report.contactName || "Kein Ansprechpartner"} · {report.topic}</span>
+                </div>
+                <div className="call-report-result"><span className={`status ${report.outcome === "Absage" ? "absage" : report.outcome === "Wiedervorlage" ? "wiedervorlage" : ""}`} title={formatOutcomeLabel(report.outcome)}>{formatReportResult(report)}</span></div>
+                <div className="call-report-date"><strong>{formatDate(report.conversationDate)}</strong><span>{report.attempts} Versuch{report.attempts === 1 ? "" : "e"}</span></div>
+                <div className="call-report-next"><strong>{followUp}</strong><span>{nextAt ? formatDate(nextAt) : "Keine Aktion offen"}</span></div>
+                <p className="call-report-summary" title={summary}>{summary || "Keine Zusammenfassung verfügbar."}</p>
+                <div className="call-report-actions">
+                  <button type="button" className="btn ghost" onClick={() => setSelectedReport(report)} aria-label={`Details für ${report.company} öffnen`}>Details</button>
+                  <button type="button" className="btn danger" onClick={() => void deleteReport(report.id)} disabled={busy} title="Report löschen" aria-label={`Report für ${report.company} löschen`}>🗑</button>
+                </div>
+              </li>;
+            })}
+          </ul>}
         </CollapsiblePanel>
 
       </section>

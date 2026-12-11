@@ -970,6 +970,105 @@ td {
   background: rgba(183, 135, 34, 0.2);
 }
 
+.call-report-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid #e1e8f2;
+  border-radius: 12px;
+  container-type: inline-size;
+  overflow: hidden;
+}
+
+.call-report-item {
+  display: grid;
+  grid-template-columns: minmax(120px, 1.3fr) minmax(90px, 0.7fr) minmax(112px, 0.8fr) minmax(112px, 0.8fr) minmax(100px, 1.4fr) auto;
+  grid-template-areas: "contact result date next summary actions";
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  font-size: 0.83rem;
+  line-height: 1.35;
+  background: #fff;
+}
+
+.call-report-item + .call-report-item {
+  border-top: 1px solid #e8edf5;
+}
+
+.call-report-item:hover {
+  background: #f8faff;
+}
+
+.call-report-contact { grid-area: contact; }
+.call-report-result { grid-area: result; min-width: 0; }
+.call-report-date { grid-area: date; }
+.call-report-next { grid-area: next; }
+.call-report-summary { grid-area: summary; }
+.call-report-actions { grid-area: actions; }
+
+.call-report-contact,
+.call-report-date,
+.call-report-next {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.call-report-contact strong,
+.call-report-contact span,
+.call-report-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-report-contact span,
+.call-report-date span,
+.call-report-next span,
+.call-report-summary {
+  color: #5b6f8e;
+  font-size: 0.76rem;
+}
+
+.call-report-result .status {
+  max-width: 100%;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.call-report-summary {
+  min-width: 0;
+  margin: 0;
+}
+
+.call-report-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.call-report-actions .btn {
+  padding: 6px 9px;
+  font-size: 0.78rem;
+  box-shadow: none;
+}
+
+@container (max-width: 760px) {
+  .call-report-item {
+    grid-template-columns: minmax(0, 1fr) minmax(90px, auto) auto;
+    grid-template-areas: "contact result actions" "date next actions" "summary summary summary";
+    gap: 5px 12px;
+  }
+}
+
+@container (max-width: 420px) {
+  .call-report-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "contact actions" "result actions" "date next" "summary summary";
+  }
+}
+
 .btn.danger {
   background: linear-gradient(135deg, var(--danger), #a03030);
 }
