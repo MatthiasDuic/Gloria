@@ -2,10 +2,10 @@ import type { ConversationTurn } from "./pkv-conversation-controller.js";
 import type { AppointmentMode } from "./appointment-controller.js";
 import { detectGenderFromName } from "./name-salutation.js";
 import { isAnnualReviewTopic } from "./topic-policy.js";
+import { extractAppointmentEmail, isAppointmentEmailDeclined } from "./appointment-email.js";
 
 
 export const FINAL_FAREWELL_TEXT = "Vielen Dank für das Gespräch. Auf Wiederhören.";
-const APPOINTMENT_EMAIL_PATTERN = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z0-9][a-z0-9-]*[a-z0-9](?![a-z0-9-])/i;
 
 export type AppointmentConfirmationOwner = {
   ownerRealName?: string;
@@ -447,11 +447,8 @@ export function advancePreparation(
 
 
   if (state.stage === "awaiting_email") {
-    if (!APPOINTMENT_EMAIL_PATTERN.test(userText)) {
-      if (/^(?:nein|ne|nö|no|lieber nicht|möchte ich nicht|will ich nicht|keine e-?mail|überspringen|ueberspringen|ohne e-?mail)\b/i.test(userText.trim())
-        || /\b(?:möchte|moechte|will)\s+ich\s+keine?\s+e-?mail\b/i.test(userText)
-        || /\bkeine\s+e-?mail-adresse\b/i.test(userText)
-        || state.emailSkipOffered) {
+    if (!extractAppointmentEmail(userText)) {
+      if (isAppointmentEmailDeclined(userText)) {
         const farewell = annualReview
           ? appointmentFarewellText({ ...owner, topic: state.topic, appointmentMode: state.appointmentMode, confirmedSlotPhrase: state.confirmedSlotPhrase })
           : noEmailFarewell();
@@ -461,10 +458,28 @@ export function advancePreparation(
           speechText: farewell,
         };
       }
+      if (state.emailSkipOffered && /^(?:ja|gerne|klar|okay|ok)\b/i.test(userText.trim())) {
+        const retry = "Gerne. Bitte nennen oder buchstabieren Sie Ihre E-Mail-Adresse langsam.";
+        return {
+          state: { ...state, emailSkipOffered: false },
+          instruction: `Sage ausschließlich: '${retry}'`,
+          speechText: retry,
+        };
+      }
       const retries = (state.emailRetryCount || 0) + 1;
+      if (retries >= 3) {
+        const farewell = `Ich konnte die E-Mail-Adresse leider nicht sicher verstehen. ${annualReview
+          ? appointmentFarewellText({ ...owner, topic: state.topic, appointmentMode: state.appointmentMode, confirmedSlotPhrase: state.confirmedSlotPhrase })
+          : noEmailFarewell()}`;
+        return {
+          state: { ...state, stage: "completed", emailRetryCount: retries },
+          instruction: `Sage exakt: '${farewell}' Behaupte nicht, eine E-Mail zu senden.`,
+          speechText: farewell,
+        };
+      }
       const completeEmailQuestion = retries >= 2
         ? "Die E-Mail-Adresse ist freiwillig. Möchten Sie sie nennen oder die Angabe überspringen?"
-        : appointmentEmailQuestion(true, annualReview);
+        : "Ich habe die E-Mail-Adresse nicht sicher verstanden. Könnten Sie sie bitte langsam buchstabieren?";
       return {
         state: { ...state, emailRetryCount: retries, emailSkipOffered: retries >= 2 },
         instruction: `Sage ausschließlich: '${completeEmailQuestion}'`,

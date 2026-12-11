@@ -157,6 +157,8 @@ test("the call webhook never queues a customer mail and hands the spoken address
       ["master", "Die Adresse lautet anna punkt muster at beispiel punkt de. Vielen Dank.", "anna.muster@beispiel.de"],
       ["master", "Meine Adresse ist m a x at b e i s p i e l punkt d e.", "max@beispiel.de"],
       ["master", "Bitte an kunde@beispiel.xn--p1ai senden.", "kunde@beispiel.xn--p1ai"],
+      ["master", "info@beispiel-sprockhövel.de", "info@beispiel-sprockhövel.de"],
+      ["master", "info at beispiel bindestrich sprockhövel punkt de", "info@beispiel-sprockhövel.de"],
     ]) {
       const writesBefore = leadWrites.length;
       const response = await POST(new Request("https://example.test/api/calls/webhook", {
@@ -178,8 +180,35 @@ test("the call webhook never queues a customer mail and hands the spoken address
       assert.match(body.report.summary, new RegExp(`E-Mail für die Terminbestätigung: ${expectedEmail.replace(/[.+-]/g, "\\$&")}`));
       assert.ok(leadWrites.slice(writesBefore).some((values) => values.includes(expectedEmail)));
     }
-    assert.deepEqual(enqueue.mock.calls.map((call) => call.arguments[0]), ["send_email", "send_email", "send_email", "send_email"]);
+    assert.deepEqual(enqueue.mock.calls.map((call) => call.arguments[0]), Array(6).fill("send_email"));
     assert.equal(sent().length, 0);
+  });
+});
+
+test("the call webhook does not save an earlier address after the customer skips the email question", async () => {
+  await withMailFixture(async (_sent, leadWrites) => {
+    mock.method(globalJobQueue, "enqueue", async (type) => `${type}-job`);
+    const { POST } = await import("../app/api/calls/webhook/route");
+    const response = await POST(new Request("https://example.test/api/calls/webhook", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-gloria-internal-token": "test-internal" },
+      body: JSON.stringify({
+        callSid: "call-email-skipped", userId: "normal", leadId: "lead", callSource: "crm",
+        company: "Testfirma", topic: "Beratung", summary: "Termin vereinbart.", outcome: "Termin",
+        appointmentAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        transcript: [
+          { role: "assistant", text: "Wie lautet Ihre E-Mail-Adresse?" },
+          { role: "user", text: "kunde@beispiel.de" },
+          { role: "assistant", text: "Die E-Mail-Adresse ist freiwillig. Möchten Sie sie nennen oder überspringen?" },
+          { role: "user", text: "Dann gerne überspringen." },
+        ],
+      }),
+    }));
+    assert.equal(response.status, 200);
+    const body = await response.json() as { confirmationEmail?: string; report: CallReport };
+    assert.equal(body.confirmationEmail, undefined);
+    assert.doesNotMatch(body.report.summary, /E-Mail für die Terminbestätigung:/);
+    assert.ok(leadWrites.every((values) => !values.includes("kunde@beispiel.de")));
   });
 });
 

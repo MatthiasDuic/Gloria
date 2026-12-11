@@ -199,6 +199,22 @@ test("commercial and retirement topics have no health section", () => {
   assert.equal(shouldIncludeHealthSection("gewerbliche Versicherungen"), false);
 });
 
+test("appointment forms preserve international domains and omit addresses declined later", () => {
+  const report = {
+    company: "Beispiel", topic: "Beratung", conversationDate: "2026-10-01", summary: "Termin.",
+    transcriptEvents: [
+      { speaker: "Gloria" as const, text: "Wie lautet Ihre E-Mail-Adresse?" },
+      { speaker: "Interessent" as const, text: "info@beispiel-sprockhövel.de" },
+    ],
+  };
+  assert.equal(buildAppointmentFormInputFromReport(report).email, "info@beispiel-sprockhövel.de");
+  report.transcriptEvents.push(
+    { speaker: "Gloria", text: "Die E-Mail-Adresse ist freiwillig. Möchten Sie sie überspringen?" },
+    { speaker: "Interessent", text: "Dann gerne überspringen." },
+  );
+  assert.equal(buildAppointmentFormInputFromReport(report).email, undefined);
+});
+
 test("topic preparation uses configured questions and only adjacent documented answers", async () => {
   const input = buildAppointmentFormInputFromReport({
     company: "Beispiel", topic: "Energie", conversationDate: "2026-10-01", summary: "Zusammenfassung.",

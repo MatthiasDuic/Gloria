@@ -6,6 +6,7 @@ import { classifyInboundSpeech, looksLikeMeaningfulHumanTurn } from "./call-clas
 import { classifyCallbackDirection } from "./callback-controller.js";
 import { isConversationEndingText } from "./conversation-event-controller.js";
 import { deliverReport, flushOutbox } from "./report-outbox.js";
+import { extractAppointmentEmail } from "./appointment-email.js";
 
 const transcriptProgress = new WeakMap<CallContext, { saved: number; pending: Promise<void> }>();
 
@@ -496,12 +497,11 @@ async function postWithRetry(
 }
 
 function inferContactEmailFromTranscript(transcript: TranscriptEntry[]): string | undefined {
-  const emailRegex = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
   for (let i = transcript.length - 1; i >= 0; i -= 1) {
     const turn = transcript[i];
     if (turn.role !== "user") continue;
-    const match = turn.text.match(emailRegex);
-    if (match?.[0]) return match[0].toLowerCase();
+    const email = extractAppointmentEmail(turn.text);
+    if (email) return email;
   }
   return undefined;
 }

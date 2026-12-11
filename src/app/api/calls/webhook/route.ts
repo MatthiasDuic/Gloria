@@ -9,75 +9,13 @@ import {
   type TranscriptEvent,
 } from "@/lib/report-db";
 import { globalJobQueue } from "@/lib/job-queue";
-import { APPOINTMENT_EMAIL_PATTERN } from "@/lib/appointment-confirmation";
+import { inferAttendeeEmailFromTranscript } from "@/lib/appointment-confirmation";
 import { buildReportTranscriptFallback } from "@/lib/transcript-utils";
 import { syncCrmCompanyEvent } from "@/lib/crm-sync";
 import { isDoNotCallRequest, suppressPhoneNumber } from "@/lib/call-safety";
 import type { ReportOutcome, Topic } from "@/lib/types";
 
 export const maxDuration = 60;
-
-function normalizeText(input: string): string {
-  return input
-    .toLowerCase()
-    .replace(/ä/g, "ae")
-    .replace(/ö/g, "oe")
-    .replace(/ü/g, "ue")
-    .replace(/ß/g, "ss");
-}
-
-type TranscriptSpeakerEntry = Pick<TranscriptEvent, "speaker" | "text">;
-
-function normalizePotentialEmail(raw: string): string {
-  return normalizeText(raw)
-    .replace(/\s*\b(klammeraffe|at|aett?)\b\s*/g, "@")
-    .replace(/\s*\b(punkt|dot)\b\s*/g, ".")
-    .replace(/\s*\b(bindestrich|minus|dash)\b\s*/g, "-")
-    .replace(/\s*\b(unterstrich|underscore)\b\s*/g, "_")
-    .replace(/[<>()[\],;:"']/g, " ")
-    .replace(/\s+([@._+-])\s+/g, "$1")
-    .replace(/\s*@\s*/g, "@")
-    .replace(/\b(?:[a-z0-9]\s+)+[a-z0-9]\b/g, (letters) => letters.replace(/\s+/g, ""));
-}
-
-function inferAttendeeEmailFromTranscript(events: TranscriptSpeakerEntry[]): string | undefined {
-  const emailRegex = APPOINTMENT_EMAIL_PATTERN;
-
-  // 1) Bevorzugt: Antwort auf konkrete E-Mail-Frage von Gloria.
-  for (let index = 0; index < events.length; index += 1) {
-    const event = events[index];
-    if (event.speaker !== "Gloria") continue;
-    if (!/e-?mail|mailadresse|terminbestaetigung/i.test(normalizeText(event.text || ""))) continue;
-
-    const userParts: string[] = [];
-    for (let lookahead = index + 1; lookahead < events.length; lookahead += 1) {
-      const candidate = events[lookahead];
-      if (candidate.speaker === "Gloria") break;
-      if (candidate.speaker === "Interessent" && candidate.text?.trim()) {
-        userParts.push(candidate.text.trim());
-      }
-      if (userParts.length >= 4) break;
-    }
-
-    if (userParts.length > 0) {
-      const answer = userParts.join(" ");
-      const directMatch = answer.match(emailRegex);
-      if (directMatch?.[0]) return directMatch[0].toLowerCase();
-      const normalized = normalizePotentialEmail(answer);
-      const match = normalized.match(emailRegex);
-      if (match?.[0]) return match[0].toLowerCase();
-    }
-  }
-
-  // 2) Fallback: irgendeine Nutzer-Aussage mit direktem @.
-  for (const event of events) {
-    if (event.speaker !== "Interessent") continue;
-    const match = (event.text || "").match(emailRegex);
-    if (match?.[0]) return match[0].toLowerCase();
-  }
-
-  return undefined;
-}
 
 function buildFinalSummary(summary: string, transcript: IncomingTranscriptEntry[] | undefined, confirmationEmail?: string): string {
   const emailLine = confirmationEmail ? `E-Mail für die Terminbestätigung: ${confirmationEmail}` : "";

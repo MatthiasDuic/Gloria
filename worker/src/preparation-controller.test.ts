@@ -79,7 +79,40 @@ test("does not accept an invalid email as the address for an appointment confirm
   const started = beginPreparation(state, "Montag um zehn Uhr", [], "Microsoft Teams");
   const transition = advancePreparation(started.state, "kunde@beispiel.c", []);
   assert.equal(transition.state.stage, "awaiting_email");
-  assert.match(transition.speechText || "", /vollständige E-Mail-Adresse/);
+  assert.match(transition.speechText || "", /nicht sicher verstanden.*buchstabieren/);
+});
+
+test("accepts internationalized domains and spoken email addresses without repeating the question", () => {
+  const started = beginPreparation(createPreparationState({ topic: "Test" }), "Montag um zehn Uhr", []);
+  for (const answer of ["info@beispiel-sprockhövel.de", "müller@beispiel.de", "info at beispiel bindestrich sprockhövel punkt de"]) {
+    const transition = advancePreparation(started.state, answer, []);
+    assert.equal(transition.state.stage, "completed", answer);
+    assert.doesNotMatch(transition.speechText || "", /E-Mail-Adresse/);
+  }
+});
+
+test("does not accept an invalid address by matching only part of it", () => {
+  const started = beginPreparation(createPreparationState({ topic: "Test" }), "Montag um zehn Uhr", []);
+  for (const answer of ["kunde@beispiel.de.x", "kontakt..name@beispiel.de"]) {
+    const transition = advancePreparation(started.state, answer, []);
+    assert.equal(transition.state.stage, "awaiting_email", answer);
+  }
+});
+
+test("allows a final attempt after the skip prompt and ends without a false email promise", () => {
+  const started = beginPreparation(createPreparationState({ topic: "Test" }), "Montag um zehn Uhr", []);
+  let transition = advancePreparation(started.state, "unverständlich", []);
+  transition = advancePreparation(transition.state, "weiterhin unverständlich", []);
+  assert.match(transition.speechText || "", /überspringen/);
+  const skipped = advancePreparation(transition.state, "Dann gerne überspringen.", []);
+  assert.equal(skipped.state.stage, "completed");
+  transition = advancePreparation(transition.state, "Ja, gerne.", []);
+  assert.equal(transition.state.stage, "awaiting_email");
+  assert.match(transition.speechText || "", /buchstabieren/);
+  transition = advancePreparation(transition.state, "unverständlich", []);
+  assert.equal(transition.state.stage, "completed");
+  assert.match(transition.speechText || "", /nicht sicher verstehen/);
+  assert.doesNotMatch(transition.speechText || "", /Sie erhalten die Terminbestätigung/);
 });
 
 test("does not infer sensitive preparation questions from a PKV campaign name alone", () => {

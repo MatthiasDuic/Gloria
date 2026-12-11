@@ -1,6 +1,7 @@
 import PDFDocument from "pdfkit";
 import { parseReportTranscriptFallback } from "./transcript-utils";
 import { shouldGenerateAppointmentPdf } from "./types";
+import { extractAppointmentEmail, inferAttendeeEmailFromTranscript } from "./appointment-confirmation";
 
 export const APPOINTMENT_PDF_DISABLED_MESSAGE = "Für den Terminbogen ist ein Thema erforderlich.";
 
@@ -99,7 +100,6 @@ export function buildAppointmentFormInputFromReport(report: AppointmentReportSou
     }
     return undefined;
   };
-  const transcriptText = turns.map((turn) => turn.text).join("\n");
   const normalizeQuestion = (text: string) => text.toLocaleLowerCase("de")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const preparationAnswers = (report.preparationQuestions || "")
@@ -122,8 +122,7 @@ export function buildAppointmentFormInputFromReport(report: AppointmentReportSou
       }
       return { question, answer };
     });
-  const email = transcriptText.match(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/)?.[0]
-    || report.summary.match(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/)?.[0];
+  const email = turns.length ? inferAttendeeEmailFromTranscript(turns) : extractAppointmentEmail(report.summary);
   const ongoingTreatment = answerAfter(/laufende behandlungen?/i);
   const diagnosis = answerAfter(/bestehende diagnosen|bekannte diagnosen|diagnosen/i);
   let monthlyContribution: string | undefined;
