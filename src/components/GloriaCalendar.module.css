@@ -4,8 +4,8 @@
   --callback: #d97706;
   color: #243348;
   background: #fff;
-  border: 1px solid #dbe1e8;
-  border-radius: 10px;
+  border: 1px solid #e0e7f1;
+  border-radius: 14px;
   overflow: hidden;
   font-size: 14px;
   font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
@@ -67,6 +67,7 @@
 .calendar .event:hover { filter: brightness(0.97); }
 .calendar .more { border: 0; padding: 3px; color: #53677e; background: transparent; font-size: 11px; }
 .dayDetails { padding: 14px; border-left: 1px solid #e4e8ed; background: #fafbfd; }
+.dayDetails hr { border: 0; border-top: 1px solid #e4e8ed; margin: 18px 0; }
 .calendar .dayDetails h4, .calendar .agenda h4 { margin: 0 0 14px; font-size: 14px; font-weight: 600; }
 .dayDetails p, .agenda p { color: #617187; }
 .timeScroll { overflow: auto; max-height: 680px; position: relative; }

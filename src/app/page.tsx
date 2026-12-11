@@ -1019,6 +1019,9 @@ export default function HomePage() {
   const [companyCustomerLeadId, setCompanyCustomerLeadId] = useState("");
   const [companyCustomerPhone, setCompanyCustomerPhone] = useState("");
   const [companyCustomerSearch, setCompanyCustomerSearch] = useState("");
+  const [callCustomerKind, setCallCustomerKind] = useState<"firma" | "privat">("firma");
+  const [companyCallMode, setCompanyCallMode] = useState<"crm" | "manual">("crm");
+  const [callReportSearch, setCallReportSearch] = useState("");
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [adminUserCampaignTopics, setAdminUserCampaignTopics] = useState<AdminUserCampaignTopics[]>([]);
@@ -1233,6 +1236,9 @@ export default function HomePage() {
   const sharedCalendarEntries = useMemo(() => currentUser ? buildUnifiedCalendarEntries(data, currentUser.id) : [], [data, currentUser]);
   const manualCalendarEntries = useMemo(() => buildCrmCalendarEntries(manualCallData.leads, manualCallData.reports), [manualCallData]);
   const manualCallbacks = manualCalendarEntries.filter((entry) => entry.kind === "callback");
+  const todayCalendarEntries = sharedCalendarEntries.filter((entry) =>
+    entry.kind !== "block" && toDateKey(new Date(entry.at)) === toDateKey(new Date()),
+  );
   const nonCampaignReports = useMemo(() => data.reports.filter((report) => {
     const lead = data.leads.find((entry) => entry.id === report.leadId);
     return !isCampaignCallReport(report, data.leads)
@@ -1240,7 +1246,6 @@ export default function HomePage() {
   }), [data.leads, data.reports, canSeePrivateCustomerCalls]);
   const callStats = {
     appointments: nonCampaignReports.filter((report) => report.outcome === "Termin").length,
-    rejections: nonCampaignReports.filter((report) => report.outcome === "Absage").length,
   };
   const reportRows = useMemo(() => {
     const priority: Record<string, number> = {
@@ -1256,6 +1261,14 @@ export default function HomePage() {
       return (Date.parse(right.conversationDate) || 0) - (Date.parse(left.conversationDate) || 0);
     });
   }, [nonCampaignReports]);
+  const filteredReportRows = useMemo(() => {
+    const query = callReportSearch.trim().toLocaleLowerCase("de");
+    if (!query) return reportRows;
+    return reportRows.filter((report) =>
+      [report.company, report.contactName, report.topic, report.outcome, formatOutcomeLabel(report.outcome), report.resultDetail, report.summary]
+        .some((value) => value?.toLocaleLowerCase("de").includes(query)),
+    );
+  }, [reportRows, callReportSearch]);
 
   const selectedDashboardUsers = useMemo(
     () => selectedDashboardUserIds ?? adminUsers.map((user) => user.id),
@@ -2404,9 +2417,14 @@ export default function HomePage() {
     }
   }
 
-  function openSettingsSection(id: string) {
+  function openDisclosure(id: string) {
     const section = document.getElementById(id);
     if (section instanceof HTMLDetailsElement) section.open = true;
+    let parent = section?.parentElement;
+    while (parent) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+      parent = parent.parentElement;
+    }
     section?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -2747,7 +2765,11 @@ export default function HomePage() {
     >
 
       {activeView === "overview" ? (
-      <>
+      <div className="workspace-page">
+      <div className="workspace-intro">
+        <h2>Guten Tag!</h2>
+        <p>Ihr Arbeitsplatz und die wichtigsten Kennzahlen auf einen Blick.</p>
+      </div>
       {currentUser?.role === "master" ? (
         <details className="dashboard-user-filter">
           <summary>
@@ -2796,56 +2818,67 @@ export default function HomePage() {
         </details>
       ) : null}
 
-      <section className="kpi-grid">
-        <article className="kpi-card primary">
-          <div className="kpi-label">Termine heute</div>
-          <div className="kpi-value">{
+      <section className="workspace-metrics four" aria-label="Kennzahlen">
+        <article className="workspace-metric">
+          <span className="workspace-metric-icon amber" aria-hidden="true">▤</span><div><strong>{
             overviewReports.filter((r) => {
               if (r.outcome !== "Termin" || !r.appointmentAt) return false;
               const d = new Date(r.appointmentAt);
               const today = new Date();
               return d.toDateString() === today.toDateString();
             }).length
-          }</div>
-          <div className="kpi-sub">{reportingInsights.appointments} Termine gesamt</div>
+          }</strong><span>Termine heute</span></div>
         </article>
-        <article className="kpi-card">
-          <div className="kpi-label">Gespräche heute</div>
-          <div className="kpi-value">{
+        <article className="workspace-metric">
+          <span className="workspace-metric-icon" aria-hidden="true">☎</span><div><strong>{
             overviewReports.filter((r) => {
               const d = new Date(r.conversationDate);
               const today = new Date();
               return d.toDateString() === today.toDateString() && reportHasRealConversation(r);
             }).length
-          }</div>
-          <div className="kpi-sub">{reportingInsights.realConversations} geführte Gespräche gesamt</div>
+          }</strong><span>Gespräche heute</span></div>
         </article>
-        <article className="kpi-card">
-          <div className="kpi-label">Offene Wiedervorlagen</div>
-          <div className="kpi-value">{overviewLeads.filter((lead) => lead.status === "wiedervorlage").length}</div>
-          <div className="kpi-sub">Werden automatisch zurückgerufen</div>
+        <article className="workspace-metric">
+          <span className="workspace-metric-icon amber" aria-hidden="true">↻</span><div><strong>{overviewLeads.filter((lead) => lead.status === "wiedervorlage").length}</strong><span>Offene Wiedervorlagen</span></div>
         </article>
-        <article className="kpi-card">
-          <div className="kpi-label">Conversion-Rate</div>
-          <div className="kpi-value">{reportingInsights.appointmentRate}%</div>
-          <div className="kpi-sub">Termine je Kontakt erreicht</div>
+        <article className="workspace-metric">
+          <span className="workspace-metric-icon green" aria-hidden="true">↗</span><div><strong>{reportingInsights.appointmentRate}%</strong><span>Termine je erreichtem Kontakt</span></div>
         </article>
       </section>
 
-      <section className="dashboard-quick-links" aria-label="Schnellzugriffe">
-        <button type="button" onClick={() => navigateMainView("crm")}>
-          <strong>Kampagnen & Kontakte</strong>
-          <span>Listen, Interessenten und Kunden verwalten</span>
-        </button>
-        <button type="button" onClick={() => navigateMainView("calls")}>
-          <strong>Anruf starten</strong>
-          <span>Einen manuellen Einzelanruf vorbereiten</span>
-        </button>
-        <button type="button" onClick={() => navigateMainView("calendar")}>
-          <strong>Termine & Wiedervorlagen</strong>
-          <span>Kalender und anstehende Aufgaben öffnen</span>
-        </button>
+      <section className="workspace-card" aria-labelledby="overview-shortcuts">
+        <div className="workspace-card-heading"><div className="workspace-heading-title"><span className="workspace-card-icon" aria-hidden="true">↗</span><div><h3 id="overview-shortcuts">Schnellzugriff</h3><p>Direkt zur nächsten Aktion</p></div></div></div>
+        <div className="workspace-card-body workspace-shortcuts">
+          <button type="button" onClick={() => navigateMainView("crm")}><strong>◫ &nbsp; CRM öffnen</strong><span>Kampagnen und Kontakte verwalten</span></button>
+          <button type="button" onClick={() => navigateMainView("calls")}><strong>☎ &nbsp; Anruf starten</strong><span>Einzelanruf vorbereiten</span></button>
+          <button type="button" onClick={() => navigateMainView("calendar")}><strong>▤ &nbsp; Kalender ansehen</strong><span>Termine und Wiedervorlagen</span></button>
+        </div>
       </section>
+
+      <div className="workspace-columns">
+        <section className="workspace-card" aria-labelledby="overview-today">
+          <div className="workspace-card-heading"><div className="workspace-heading-title"><span className="workspace-card-icon amber" aria-hidden="true">▤</span><div><h3 id="overview-today">Heute anstehend</h3><p>Ihre Termine und Rückrufe</p></div></div><button type="button" className="link-button" onClick={() => navigateMainView("calendar")}>Zum Kalender →</button></div>
+          <div className="workspace-card-body">
+            {todayCalendarEntries.length ? <ul className="workspace-entries">{todayCalendarEntries.map((entry) => <li key={`${entry.callSource}-${entry.id}`}>
+              <span className={`workspace-card-icon ${entry.kind === "callback" ? "amber" : "green"}`} aria-hidden="true">{entry.kind === "callback" ? "↻" : "▤"}</span>
+              <div><strong>{entry.company}</strong><span>{entry.kind === "callback" ? "Wiedervorlage" : "Termin"}{entry.topic ? ` · ${entry.topic}` : ""}</span></div>
+              <strong>{new Date(entry.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</strong>
+            </li>)}</ul> : <p className="calls-empty">Für heute sind keine Termine oder Wiedervorlagen geplant.</p>}
+          </div>
+        </section>
+        <section className="workspace-card" aria-labelledby="overview-reporting">
+          <div className="workspace-card-heading"><div className="workspace-heading-title"><span className="workspace-card-icon" aria-hidden="true">▥</span><div><h3 id="overview-reporting">Reporting & Conversion</h3><p>Ergebnisse insgesamt</p></div></div><button type="button" className="link-button" onClick={() => openDisclosure("overview-reporting-details")}>Details →</button></div>
+          <div className="workspace-card-body">
+            {reportingInsights.total ? <div className="workspace-bars">
+              {[
+                { label: "Geführte Gespräche", value: reportingInsights.realConversations },
+                { label: "Termine", value: reportingInsights.appointments },
+                { label: "Wiedervorlagen", value: reportingInsights.callbacks },
+              ].map((item) => <div key={item.label}><div><strong>{item.label}</strong><strong>{item.value}</strong></div><span className="workspace-bar" aria-hidden="true"><span style={{ width: `${item.value / Math.max(1, reportingInsights.realConversations, reportingInsights.appointments, reportingInsights.callbacks) * 100}%` }} /></span></div>)}
+            </div> : <p className="calls-empty">Noch keine Reports vorhanden.</p>}
+          </div>
+        </section>
+      </div>
 
       <CollapsiblePanel title="Kennzahlen" defaultOpen>
         <section className="stats-grid">
@@ -2855,7 +2888,7 @@ export default function HomePage() {
         </section>
       </CollapsiblePanel>
 
-      <CollapsiblePanel title="Reporting & Conversion" defaultOpen={false}>
+      <CollapsiblePanel id="overview-reporting-details" title="Reporting & Conversion" collapsible defaultOpen={false}>
         <div className="stack" style={{ gap: "24px" }}>
         {reportingInsights.total === 0 ? (
           <p className="subtle">Noch keine Reports verfügbar. Sobald Gespräche geführt werden, erscheinen hier Themen-Performance und Ablehnungsgründe.</p>
@@ -2951,60 +2984,77 @@ export default function HomePage() {
         )}
         </div>
       </CollapsiblePanel>
-      </>
+      </div>
       ) : null}
 
       {activeView === "calls" ? (
-      <section className="stack top-section">
-        <CollapsiblePanel title="Firmenkunden" defaultOpen>
-          <h3>Manueller Anruf</h3>
-          <div className="field-grid">
+      <section className="workspace-page top-section" aria-label="Anrufübersicht">
+        <div className="workspace-intro">
+          <h2>Ihre Anrufübersicht</h2>
+          <p>Anrufe starten, Wiedervorlagen bearbeiten und Gespräche im Blick behalten.</p>
+        </div>
+        <div className="workspace-metrics" aria-label="Anrufstatistik">
+          <div className="workspace-metric"><span className="workspace-metric-icon" aria-hidden="true">☎</span><div><strong>{reportRows.length}</strong><span>Gesprächsreports</span></div></div>
+          <div className="workspace-metric"><span className="workspace-metric-icon amber" aria-hidden="true">↻</span><div><strong>{manualCallbacks.length}</strong><span>Offene Wiedervorlagen</span></div></div>
+          <div className="workspace-metric"><span className="workspace-metric-icon green" aria-hidden="true">✓</span><div><strong>{callStats.appointments}</strong><span>Vereinbarte Termine</span></div></div>
+        </div>
+        <section className="workspace-card" aria-labelledby="call-prepare-heading">
+          <div className="workspace-card-heading">
+            <div className="workspace-heading-title"><span className="workspace-card-icon" aria-hidden="true">☎</span><div><h3 id="call-prepare-heading">Anruf vorbereiten</h3><p>Kunde und Gesprächsthema auswählen</p></div></div>
+          </div>
+          <div className="workspace-card-body">
+          <div className="calls-switches">
+            <div className="calls-customer-tabs" role="group" aria-label="Kundentyp">
+              <button type="button" className={callCustomerKind === "firma" ? "active" : ""} aria-pressed={callCustomerKind === "firma"} onClick={() => setCallCustomerKind("firma")}>Firmenkunden</button>
+              {canSeePrivateCustomerCalls ? <button type="button" className={callCustomerKind === "privat" ? "active" : ""} aria-pressed={callCustomerKind === "privat"} onClick={() => setCallCustomerKind("privat")}>Privatkunden</button> : null}
+            </div>
+            {callCustomerKind === "firma" ? <div className="calls-mode-tabs" role="group" aria-label="Art der Kundeneingabe">
+              <button type="button" className={companyCallMode === "crm" ? "active" : ""} aria-pressed={companyCallMode === "crm"} onClick={() => setCompanyCallMode("crm")}>Aus dem CRM</button>
+              <button type="button" className={companyCallMode === "manual" ? "active" : ""} aria-pressed={companyCallMode === "manual"} onClick={() => setCompanyCallMode("manual")}>Manuell eingeben</button>
+            </div> : null}
+          </div>
+          <details className="calls-outbound">
+            <summary>Ausgangsnummer: <strong>{anrufEinzelfirmaFromOptions.find((option) => option.number === anrufEinzelfirmaFrom)?.label || "Nummer"}{anrufEinzelfirmaFrom ? ` (${anrufEinzelfirmaFrom})` : " nicht konfiguriert"}</strong> <span>Ändern</span></summary>
+            <label htmlFor="call-outbound-number">Ausgangsnummer</label>
+            <select id="call-outbound-number" value={anrufEinzelfirmaFrom} onChange={(event) => setAnrufEinzelfirmaFrom(event.target.value)} disabled={anrufEinzelfirmaFromOptions.length === 0}>
+              {anrufEinzelfirmaFromOptions.length === 0 ? <option value="">Keine Nummer konfiguriert</option> : anrufEinzelfirmaFromOptions.map((option) => (
+                <option key={option.number} value={option.number}>{option.label} ({option.number})</option>
+              ))}
+            </select>
+          </details>
+          {callCustomerKind === "firma" && companyCallMode === "manual" ? <>
+          <div className="field-grid calls-fields">
             <div>
-              <label>Ausgangsnummer</label>
-              <select
-                value={anrufEinzelfirmaFrom}
-                onChange={(event) => setAnrufEinzelfirmaFrom(event.target.value)}
-                disabled={anrufEinzelfirmaFromOptions.length === 0}
-              >
-                {anrufEinzelfirmaFromOptions.length === 0 ? (
-                  <option value="">Keine Nummer konfiguriert</option>
-                ) : (
-                  anrufEinzelfirmaFromOptions.map((option) => (
-                    <option key={option.number} value={option.number}>{option.label} ({option.number})</option>
-                  ))
-                )}
-              </select>
+              <label htmlFor="manual-call-number">Zielnummer</label>
+              <input id="manual-call-number" value={anrufEinzelfirmaTarget} onChange={(event) => setAnrufEinzelfirmaTarget(event.target.value)} placeholder="+492339123456" />
             </div>
             <div>
-              <label>Zielnummer</label>
-              <input value={anrufEinzelfirmaTarget} onChange={(event) => setAnrufEinzelfirmaTarget(event.target.value)} placeholder="+492339123456" />
+              <label htmlFor="manual-call-company">Firma</label>
+              <input id="manual-call-company" value={anrufEinzelfirmaCompany} onChange={(event) => setAnrufEinzelfirmaCompany(event.target.value)} />
             </div>
             <div>
-              <label>Firma</label>
-              <input value={anrufEinzelfirmaCompany} onChange={(event) => setAnrufEinzelfirmaCompany(event.target.value)} />
+              <label htmlFor="manual-call-contact">Ansprechpartner</label>
+              <input id="manual-call-contact" value={anrufEinzelfirmaContactName} onChange={(event) => setAnrufEinzelfirmaContactName(event.target.value)} />
             </div>
             <div>
-              <label>Ansprechpartner</label>
-              <input value={anrufEinzelfirmaContactName} onChange={(event) => setAnrufEinzelfirmaContactName(event.target.value)} />
-            </div>
-            <div>
-              <label>Thema</label>
-              <select value={anrufEinzelfirmaTopic} onChange={(event) => setAnrufEinzelfirmaTopic(event.target.value as Topic)}>
+              <label htmlFor="manual-call-topic">Thema</label>
+              <select id="manual-call-topic" value={anrufEinzelfirmaTopic} onChange={(event) => setAnrufEinzelfirmaTopic(event.target.value as Topic)}>
                 {playbookTopicOptions.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
               </select>
             </div>
           </div>
-          <div className="row top-gap">
-            <button className="btn" onClick={() => void startAnrufEinzelfirma()} disabled={busy || !anrufEinzelfirmaTarget.trim()}>
-              {busy ? "Anruf startet ..." : "Manuellen Firmenkundenanruf starten"}
+          <div className="calls-form-actions">
+            <button type="button" className="btn" onClick={() => void startAnrufEinzelfirma()} disabled={busy || !anrufEinzelfirmaTarget.trim()}>
+              {busy ? "Anruf startet ..." : "Anruf starten"}
             </button>
           </div>
-          <h3 className="top-gap">Firmenkunden aus dem CRM anrufen</h3>
+          </> : null}
+          {callCustomerKind === "firma" && companyCallMode === "crm" ? <>
           {companyCustomerLeads.length === 0 ? (
             <p className="subtle">Im CRM-Kundenbestand sind keine Firmenkunden vorhanden.</p>
           ) : (
             <>
-              <div className="field-grid">
+              <div className="field-grid calls-fields">
                 <div>
                   <label htmlFor="company-customer-search">Firmenkunden suchen</label>
                   <input
@@ -3045,8 +3095,9 @@ export default function HomePage() {
                   {matchingCompanyCustomerLeads.length === 0 ? <p className="subtle">Keine passenden Firmenkunden gefunden.</p> : null}
                 </div>
                 <div>
-                  <label>Zielnummer</label>
+                  <label htmlFor="company-customer-phone">Zielnummer</label>
                   <select
+                    id="company-customer-phone"
                     value={companyCustomerPhone}
                     disabled={companyCustomerPhoneOptions.length === 0}
                     aria-label="Telefonnummer des Firmenkunden"
@@ -3060,8 +3111,8 @@ export default function HomePage() {
                   </select>
                 </div>
                 <div>
-                  <label>Thema</label>
-                  <select value={anrufEinzelfirmaTopic} onChange={(event) => setAnrufEinzelfirmaTopic(event.target.value as Topic)}>
+                  <label htmlFor="company-customer-topic">Thema</label>
+                  <select id="company-customer-topic" value={anrufEinzelfirmaTopic} onChange={(event) => setAnrufEinzelfirmaTopic(event.target.value as Topic)}>
                     {playbookTopicOptions.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
                   </select>
                 </div>
@@ -3069,27 +3120,26 @@ export default function HomePage() {
               {selectedCompanyCustomer && companyCustomerPhoneOptions.length === 0 ? (
                 <p className="subtle top-gap">Für diesen Firmenkunden ist keine Telefonnummer hinterlegt.</p>
               ) : null}
-              <div className="row top-gap">
+              <div className="calls-form-actions">
                 <button
                   className="btn"
                   onClick={() => void startCompanyCustomerCall()}
                   disabled={busy || !selectedCompanyCustomer || !companyCustomerPhone}
                 >
-                  {busy ? "Anruf startet ..." : "Firmenkundenanruf starten"}
+                  {busy ? "Anruf startet ..." : "Anruf starten"}
                 </button>
               </div>
             </>
           )}
-        </CollapsiblePanel>
+        </> : null}
 
-        {canSeePrivateCustomerCalls ? (
-          <CollapsiblePanel title="Privatkunden" defaultOpen={false}>
-            <p className="subtle">Wählen Sie einen Privatkunden aus Ihrem Kundenbestand. Telefonnummer und Kundendaten werden direkt aus der Kundenakte übernommen.</p>
+        {canSeePrivateCustomerCalls && callCustomerKind === "privat" ? (
+          <>
             {privateCustomerLeads.length === 0 ? (
               <p className="subtle">In Ihrem Kundenbestand sind keine Privatkunden vorhanden.</p>
             ) : (
               <>
-                <div className="field-grid">
+                <div className="field-grid calls-fields">
                   <div>
                     <label htmlFor="private-customer-search">Privatkunden suchen</label>
                     <input
@@ -3130,8 +3180,9 @@ export default function HomePage() {
                     {matchingPrivateCustomerLeads.length === 0 ? <p className="subtle">Keine passenden Privatkunden gefunden.</p> : null}
                   </div>
                   <div>
-                    <label>Zielnummer</label>
+                    <label htmlFor="private-customer-phone">Zielnummer</label>
                     <select
+                      id="private-customer-phone"
                       value={privateCustomerPhone}
                       disabled={privateCustomerPhoneOptions.length === 0}
                       aria-label="Telefonnummer des Privatkunden"
@@ -3145,8 +3196,8 @@ export default function HomePage() {
                     </select>
                   </div>
                   <div>
-                    <label>Thema</label>
-                    <select value={anrufEinzelfirmaTopic} onChange={(event) => setAnrufEinzelfirmaTopic(event.target.value as Topic)}>
+                    <label htmlFor="private-customer-topic">Thema</label>
+                    <select id="private-customer-topic" value={anrufEinzelfirmaTopic} onChange={(event) => setAnrufEinzelfirmaTopic(event.target.value as Topic)}>
                       {playbookTopicOptions.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
                     </select>
                   </div>
@@ -3154,58 +3205,76 @@ export default function HomePage() {
                 {selectedPrivateCustomer && privateCustomerPhoneOptions.length === 0 ? (
                   <p className="subtle top-gap">Für diesen Privatkunden ist keine Telefonnummer hinterlegt.</p>
                 ) : null}
-                <div className="row top-gap">
+                <div className="calls-form-actions">
                   <button
                     className="btn"
                     onClick={() => void startPrivateCustomerCall()}
                     disabled={busy || !selectedPrivateCustomer || !privateCustomerPhone}
                   >
-                    {busy ? "Anruf startet ..." : "Privatkundenanruf starten"}
+                    {busy ? "Anruf startet ..." : "Anruf starten"}
                   </button>
                 </div>
               </>
             )}
-          </CollapsiblePanel>
+          </>
         ) : null}
+        </div>
+        </section>
 
-        <CollapsiblePanel title="Manuelle Wiedervorlagen" defaultOpen>
-          <p className="subtle">Nur Rückrufe aus hier gestarteten Einzelanrufen. CRM-Wiedervorlagen finden Sie im CRM unter Kampagnen → Follow-ups.</p>
-          {manualCallbacks.length === 0 ? <p className="subtle">Keine offenen manuellen Wiedervorlagen.</p> : manualCallbacks.map((entry) => <div className="mini-panel bottom-gap" key={entry.id}>
-            <strong>{entry.company}</strong><p>{entry.contactName || ""} · {formatDate(entry.at)}</p>
-            {entry.leadId ? <div className="row">
-              <button className="btn ghost" disabled={busy} onClick={() => {
-                const date = new Date(entry.at);
-                setManualCallbackDraft({ entry, at: `${toDateKey(date)}T${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}` });
-              }}>Verschieben</button>
-              <button className="btn" disabled={busy} onClick={() => void updateManualCallback(entry)}>Erledigt</button>
-            </div> : <p className="subtle">Historische Wiedervorlage ohne automatisch geplanten Rückruf.</p>}
-          </div>)}
-          {manualCallbackDraft ? <form className="mini-panel" onSubmit={(event) => { event.preventDefault(); void updateManualCallback(manualCallbackDraft.entry, manualCallbackDraft.at); }}>
-            <label>Neuer Zeitpunkt<input type="datetime-local" required value={manualCallbackDraft.at} onChange={(event) => setManualCallbackDraft((current) => current ? { ...current, at: event.target.value } : current)} /></label>
-            <div className="row top-gap"><button className="btn" disabled={busy}>Speichern</button><button className="btn ghost" type="button" onClick={() => setManualCallbackDraft(null)}>Abbrechen</button></div>
+        <section className="workspace-card" aria-labelledby="callbacks-heading">
+          <div className="workspace-card-heading">
+            <div className="workspace-heading-title"><span className="workspace-card-icon amber" aria-hidden="true">↻</span><div><h3 id="callbacks-heading">Wiedervorlagen</h3><p>Offene Rückrufe aus manuellen Einzelanrufen</p></div></div>
+            <span className="workspace-count">{manualCallbacks.length} offen</span>
+          </div>
+          <div className="workspace-card-body">
+          {manualCallbacks.length === 0 ? <p className="calls-empty">Keine offenen Wiedervorlagen.</p> : <ul className="calls-callback-list">
+            {manualCallbacks.map((entry) => <li className="calls-callback" key={entry.id}>
+              <span className="calls-callback-icon" aria-hidden="true">◷</span>
+              <div className="calls-callback-contact"><strong>{entry.company}</strong>{entry.contactName ? <span>{entry.contactName}</span> : null}</div>
+              <div className="calls-callback-date"><span>Rückruf am</span><strong>{formatDate(entry.at)}</strong></div>
+              {entry.leadId ? <div className="calls-callback-actions">
+                <button type="button" className="btn ghost" disabled={busy} onClick={() => {
+                  const date = new Date(entry.at);
+                  setManualCallbackDraft({ entry, at: `${toDateKey(date)}T${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}` });
+                }}>Verschieben</button>
+                <button type="button" className="btn" disabled={busy} onClick={() => void updateManualCallback(entry)}>Erledigt</button>
+              </div> : <span className="subtle">Historische Wiedervorlage ohne automatisch geplanten Rückruf.</span>}
+            </li>)}
+          </ul>}
+          {manualCallbackDraft ? <form className="calls-callback-form" onSubmit={(event) => { event.preventDefault(); void updateManualCallback(manualCallbackDraft.entry, manualCallbackDraft.at); }}>
+            <label htmlFor="callback-time">Neuer Zeitpunkt für {manualCallbackDraft.entry.company}</label>
+            <input id="callback-time" type="datetime-local" required value={manualCallbackDraft.at} onChange={(event) => setManualCallbackDraft((current) => current ? { ...current, at: event.target.value } : current)} />
+            <div className="row"><button className="btn" disabled={busy}>Speichern</button><button className="btn ghost" type="button" onClick={() => setManualCallbackDraft(null)}>Abbrechen</button></div>
           </form> : null}
-        </CollapsiblePanel>
+          <p className="calls-note">CRM-Wiedervorlagen finden Sie weiterhin im CRM unter Kampagnen → Follow-ups.</p>
+          </div>
+        </section>
 
-        <CollapsiblePanel title="Gesprächsreports" defaultOpen>
-          <p className="subtle">Hier erscheinen alle Anrufe außer Kampagnenanrufen. CRM-Anrufe bleiben zusätzlich in der Kundenhistorie erhalten.</p>
-          <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
-            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-              <span className="pill">{reportRows.length} Anrufe</span>
-              <span className="pill" style={{ background: "rgba(47,143,87,0.14)" }}>{callStats.appointments} Termine</span>
-              <span className="pill" style={{ background: "rgba(192,135,38,0.14)" }}>{manualCallbacks.length} manuelle Wiedervorlagen</span>
-              <span className="pill" style={{ background: "rgba(194,77,77,0.12)" }}>{callStats.rejections} Absagen</span>
+        <section className="workspace-card" aria-labelledby="reports-heading">
+          <div className="workspace-card-heading">
+            <div className="workspace-heading-title"><span className="workspace-card-icon" aria-hidden="true">☷</span><div><h3 id="reports-heading">Gesprächsreports</h3><p>Alle Anrufe außer Kampagnenanrufen</p></div></div>
+            <span className="workspace-count">{reportRows.length} insgesamt</span>
+          </div>
+          <div className="workspace-card-body">
+          <p className="calls-note">CRM-Anrufe bleiben zusätzlich in der Kundenhistorie erhalten.</p>
+          <div className="calls-report-toolbar">
+            <div className="calls-report-search">
+              <label htmlFor="call-report-search">Gesprächsreports durchsuchen</label>
+              <input id="call-report-search" type="search" value={callReportSearch} onChange={(event) => setCallReportSearch(event.target.value)} placeholder="Name, Thema oder Ergebnis suchen" />
             </div>
             <button
+              type="button"
               className="btn danger"
               onClick={() => void deleteAllReports()}
               disabled={busy || manualCallData.reports.length === 0}
-              title="Nur manuelle Gesprächsreports löschen"
+              title="Alle manuellen Gesprächsreports löschen, unabhängig von der Suche"
             >
               Manuelle Reports löschen
             </button>
           </div>
-          {reportRows.length === 0 ? <p className="subtle">Noch keine Gesprächsreports vorhanden.</p> : <ul className="call-report-list" aria-label="Gesprächsreports">
-            {reportRows.map((report) => {
+          <p className="calls-report-hint">Die Sammellöschung betrifft alle manuellen Reports, auch ausgeblendete Suchergebnisse. CRM-Reports bleiben erhalten.</p>
+          {reportRows.length === 0 ? <p className="calls-empty">Noch keine Gesprächsreports vorhanden.</p> : filteredReportRows.length === 0 ? <p className="calls-empty" role="status">Keine Gesprächsreports für diese Suche gefunden.</p> : <ul className="call-report-list" aria-label="Gesprächsreports">
+            {filteredReportRows.map((report) => {
               const callback = manualCallbacks.find((entry) => report.leadId ? entry.leadId === report.leadId : entry.reportId === report.id);
               const nextAt = report.appointmentAt || callback?.at || report.nextCallAt;
               const followUp = report.appointmentAt ? "Termin" : nextAt ? "Rückruf" : "Abgeschlossen";
@@ -3226,7 +3295,8 @@ export default function HomePage() {
               </li>;
             })}
           </ul>}
-        </CollapsiblePanel>
+          </div>
+        </section>
 
       </section>
       ) : null}
@@ -3238,13 +3308,29 @@ export default function HomePage() {
       ) : null}
 
       {activeView === "calendar" ? (
-      <section className="stack top-section">
-        <CollapsiblePanel title="Kalender" defaultOpen>
+      <section className="workspace-page top-section">
+        <div className="workspace-intro"><h2>Termine & Wiedervorlagen</h2><p>Alle anstehenden Aktivitäten übersichtlich geplant.</p></div>
+        <div className="workspace-metrics four" aria-label="Kalenderübersicht">
+          <div className="workspace-metric"><span className="workspace-metric-icon amber" aria-hidden="true">▤</span><div><strong>{todayCalendarEntries.filter((entry) => entry.kind === "appointment").length}</strong><span>Termine heute</span></div></div>
+          <div className="workspace-metric"><span className="workspace-metric-icon" aria-hidden="true">↻</span><div><strong>{sharedCalendarEntries.filter((entry) => entry.kind === "callback").length}</strong><span>Offene Wiedervorlagen</span></div></div>
+          <div className="workspace-metric"><span className="workspace-metric-icon green" aria-hidden="true">✓</span><div><strong>{sharedCalendarEntries.filter((entry) => { const date = new Date(entry.at); const today = new Date(); return entry.kind === "appointment" && date.getMonth() === today.getMonth() && date.getFullYear() === today.getFullYear(); }).length}</strong><span>Termine diesen Monat</span></div></div>
+          <div className="workspace-metric"><span className="workspace-metric-icon purple" aria-hidden="true">◷</span><div><strong>{todayCalendarEntries.filter((entry) => entry.kind === "callback").length}</strong><span>Rückrufe heute</span></div></div>
+        </div>
+        <GloriaCalendar entries={sharedCalendarEntries} leads={data.leads} onOpenReport={(entry) => {
+          const report = data.reports.find((candidate) => candidate.id === entry.reportId);
+          if (report) setSelectedReport(report);
+          else setNotice("Der zugehörige Anrufreport ist nicht mehr verfügbar.");
+        }} onChanged={async () => {
+          const response = await fetch("/api/reports", { cache: "no-store" });
+          if (!response.ok) throw new Error(`Kalender konnte nicht aktualisiert werden (HTTP ${response.status}).`);
+          setData(await response.json() as DashboardData);
+        }} />
           {currentUser?.calendarFeedToken ? (
-            <div className="mini-panel bottom-gap">
-              <h3>Kalender abonnieren</h3>
+            <section className="workspace-card">
+              <div className="workspace-card-heading"><div className="workspace-heading-title"><span className="workspace-card-icon" aria-hidden="true">▤</span><div><h3>Kalender abonnieren</h3><p>Termine in anderen Kalendern nutzen</p></div></div></div>
+              <div className="workspace-card-body">
               <p className="subtle">
-                Fuegen Sie diese URL in Outlook/Google/Apple als Internet-Kalender hinzu, um Ihre Gloria-Termine automatisch synchron zu halten.
+                Fügen Sie diese URL in Outlook, Google oder Apple als Internet-Kalender hinzu, um Ihre Gloria-Termine automatisch synchron zu halten.
               </p>
               <div className="row top-gap" style={{ gap: "0.5rem", flexWrap: "wrap" }}>
                 <input
@@ -3263,30 +3349,20 @@ export default function HomePage() {
                   Link kopieren
                 </button>
               </div>
-            </div>
+              </div>
+            </section>
           ) : null}
-
-          <GloriaCalendar entries={sharedCalendarEntries} leads={data.leads} onOpenReport={(entry) => {
-            const report = data.reports.find((candidate) => candidate.id === entry.reportId);
-            if (report) setSelectedReport(report);
-            else setNotice("Der zugehörige Anrufreport ist nicht mehr verfügbar.");
-          }} onChanged={async () => {
-            const response = await fetch("/api/reports", { cache: "no-store" });
-            if (!response.ok) throw new Error(`Kalender konnte nicht aktualisiert werden (HTTP ${response.status}).`);
-            setData(await response.json() as DashboardData);
-          }} />
-        </CollapsiblePanel>
       </section>
       ) : null}
 
       {activeView === "compliance" ? (
-      <section className="stack top-section">
-              <CollapsiblePanel title="Compliance & Ablauf" defaultOpen>
-                <p className="subtle">
-                  Dieser Bereich dokumentiert die verbindlichen Leitplanken für Gloria im Live-Telefonieprozess.
-                </p>
-
-                <p className="subtle top-gap"><strong>1) Rolle, Offenlegung und Verantwortlichkeit</strong></p>
+      <section className="workspace-page top-section">
+              <div className="workspace-intro"><h2>Sicher und transparent arbeiten</h2><p>Die verbindlichen Leitplanken und der technische Ablauf auf einen Blick.</p></div>
+              <section className="workspace-card">
+                <div className="workspace-card-heading"><div className="workspace-heading-title"><span className="workspace-card-icon amber" aria-hidden="true">§</span><div><h3>Compliance & Ablauf</h3><p>Verbindliche Regeln für Gloria im Live-Telefonieprozess</p></div></div></div>
+                <div className="workspace-card-body workspace-rules">
+                <details className="workspace-rule">
+                <summary><span className="workspace-card-icon" aria-hidden="true">♙</span><strong>Rolle & Offenlegung</strong><small>Identität, Verantwortlichkeit und Herkunft der Kontaktdaten</small><span className="workspace-rule-link">Regeln anzeigen</span></summary>
                 <ul>
                   <li>Gloria stellt sich zu Beginn jedes Gesprächs eindeutig als KI-Assistentin des jeweiligen Benutzers vor (z. B. „Hallo, ich bin Gloria, die KI-Assistentin von Herrn Matthias Duic von der BarmeniaGothaer in Sprockhövel“). Der Firmenzusatz kommt aus dem Benutzerprofil. Beim Erstkontakt mit dem Entscheider bestätigt sie ihre KI-Identität zusätzlich mit einem kurzen, selbstironischen Eisbrecher; am Empfang und bei vereinbarten Rückrufen entfällt dieser.</li>
                   <li>Gloria handelt im Auftrag des jeweiligen Benutzers und nutzt ausschließlich die hinterlegten, freigegebenen Topic Policies für das jeweilige Thema (z. B. PKV, GKV, bKV, Energie, Gewerbe).</li>
@@ -3296,7 +3372,9 @@ export default function HomePage() {
                   <li>Gloria trifft keine rechtsverbindlichen Aussagen, gibt keine Tarifempfehlungen und keine individuelle Beratung.</li>
                 </ul>
 
-                <p className="subtle top-gap"><strong>2) Verhaltensregeln und Gesprächsführung</strong></p>
+                </details>
+                <details className="workspace-rule">
+                <summary><span className="workspace-card-icon green" aria-hidden="true">☎</span><strong>Gesprächsführung</strong><small>Verhaltensregeln, Weiterleitung und Gesprächsziele</small><span className="workspace-rule-link">Regeln anzeigen</span></summary>
                 <ul>
                   <li>Gloria kommuniziert kurz, klar, höflich, professionell und lösungsorientiert.</li>
                   <li>Gloria verwendet keine erfundenen Fakten und argumentiert ausschließlich auf Basis der hinterlegten Informationen.</li>
@@ -3305,14 +3383,18 @@ export default function HomePage() {
                   <li>Bei Terminierung bietet Gloria konkrete Zeitoptionen an; passen diese nicht, kann der Gesprächspartner eigene Vorschläge machen.</li>
                 </ul>
 
-                <p className="subtle top-gap"><strong>3) Gesprächsdokumentation (DSGVO-konform)</strong></p>
+                </details>
+                <details className="workspace-rule">
+                <summary><span className="workspace-card-icon purple" aria-hidden="true">▤</span><strong>Gesprächsdokumentation</strong><small>Ergebnisse, Zusammenfassungen und Verwendung der Reportdaten</small><span className="workspace-rule-link">Regeln anzeigen</span></summary>
                 <ul>
                   <li>Gesprächsergebnis, Zusammenfassung und textbasierter Gesprächsverlauf werden im Report dokumentiert.</li>
                   <li>Die Reportdaten werden ausschließlich für Nachbearbeitung, Terminverwaltung und Qualitätskontrolle verwendet.</li>
                   <li>Das Dashboard zeigt keine Tonaufnahmen oder Wiedergabefunktionen an.</li>
                 </ul>
 
-                <p className="subtle top-gap"><strong>4) Technischer Prozessablauf</strong></p>
+                </details>
+                <details className="workspace-rule">
+                <summary><span className="workspace-card-icon" aria-hidden="true">⌘</span><strong>Technischer Prozessablauf</strong><small>Vom Anrufstart bis zum fertigen Report</small><span className="workspace-rule-link">Ablauf anzeigen</span></summary>
                 <ul>
                   <li>Start des Gesprächs über die Telnyx-Call-APIs.</li>
                   <li>Telnyx media streaming: inbound + outbound audio über WebSocket nach /telnyx-stream auf Worker.</li>
@@ -3322,7 +3404,9 @@ export default function HomePage() {
                   <li>Kalender- und Report-Ansichten beziehen Termine direkt aus den gespeicherten Gesprächsreports.</li>
                 </ul>
 
-                <p className="subtle top-gap"><strong>5) Datenschutz, Datenspeicherung und Löschung (DSGVO-konform)</strong></p>
+                </details>
+                <details className="workspace-rule">
+                <summary><span className="workspace-card-icon amber" aria-hidden="true">◇</span><strong>Datenschutz & Löschung</strong><small>Speicherort, Speicherdauer und Betroffenenrechte</small><span className="workspace-rule-link">Regeln anzeigen</span></summary>
                 <p className="subtle top-gap"><strong>5.1 Speicherort</strong></p>
                 <ul>
                   <li>Primäre Speicherung erfolgt in PostgreSQL, sobald DATABASE_URL gesetzt ist.</li>
@@ -3360,14 +3444,18 @@ export default function HomePage() {
                   <li>Die Löschfunktion für Reports ist im Dashboard integriert und wirkt sofort auf die gespeicherten Datensätze.</li>
                 </ul>
 
-                <p className="subtle top-gap"><strong>6) Externe Dienstleister im Laufzeitpfad</strong></p>
+                </details>
+                <details className="workspace-rule">
+                <summary><span className="workspace-card-icon purple" aria-hidden="true">◈</span><strong>Externe Dienstleister</strong><small>Dienstleister im Laufzeitpfad</small><span className="workspace-rule-link">Details anzeigen</span></summary>
                 <ul>
                   <li>Telnyx: Telefonie und Verbindungsstatus</li>
                   <li>OpenAI: Gesprächslogik in freien Dialogphasen</li>
                   <li>ElevenLabs (optional): Sprachsynthese</li>
                 </ul>
                 <p className="subtle">Alle Dienstleister werden ausschließlich im Rahmen der Auftragsverarbeitung genutzt. Es findet keine Weitergabe zu Werbezwecken statt.</p>
-              </CollapsiblePanel>
+                </details>
+                </div>
+              </section>
 
               <CollapsiblePanel id="compliance-technical" title="Technische Systemregeln" collapsible defaultOpen={false}>
                 <div className="settings-overview-grid">
@@ -3393,25 +3481,37 @@ export default function HomePage() {
       ) : null}
 
       {activeView === "settings" ? (
-      <section className="stack top-section">
-              <section className="settings-landing">
-                <div className="settings-landing-main">
-                  <span className="settings-kicker">Arbeitsbereich verwalten</span>
-                  <h2>Alles Wichtige an einem Ort</h2>
-                  <p>Kampagnenthemen, Lernempfehlungen und Nutzerzugänge klar gegliedert und schnell erreichbar.</p>
+      <section className="workspace-page top-section">
+              <div className="workspace-intro"><h2>Arbeitsbereich verwalten</h2><p>Alle Einstellungen schnell finden und gezielt bearbeiten.</p></div>
+              <div className="workspace-metrics four" aria-label="Einstellungsübersicht">
+                <div className="workspace-metric"><span className="workspace-metric-icon" aria-hidden="true">▦</span><div><strong>{playbookTopicOptions.length}</strong><span>Kampagnenthemen</span></div></div>
+                {currentUser?.role === "master" ? <div className="workspace-metric"><span className="workspace-metric-icon purple" aria-hidden="true">♙</span><div><strong>{adminUsers.length}</strong><span>Nutzerkonten</span></div></div> : null}
+                <div className="workspace-metric"><span className="workspace-metric-icon amber" aria-hidden="true">✦</span><div><strong>{learning.insights.length}</strong><span>Themen mit Lernempfehlungen</span></div></div>
+                <div className="workspace-metric"><span className="workspace-metric-icon green" aria-hidden="true">☎</span><div><strong>{anrufEinzelfirmaFromOptions.length}</strong><span>Verfügbare Ausgangsnummern</span></div></div>
+              </div>
+              <div className="workspace-columns">
+                <section className="workspace-card">
+                  <div className="workspace-card-heading"><div className="workspace-heading-title"><span className="workspace-card-icon" aria-hidden="true">⚙</span><div><h3>Einstellungsbereiche</h3><p>Wählen Sie den Bereich, den Sie bearbeiten möchten</p></div></div></div>
+                  <nav className="workspace-card-body workspace-settings-links" aria-label="Einstellungsbereiche">
+                    <button type="button" className="workspace-setting-link" onClick={() => openDisclosure("settings-learning")}><span className="workspace-card-icon amber" aria-hidden="true">✦</span><span><strong>Lernempfehlungen</strong><small>Erkenntnisse aus Gesprächen prüfen und übernehmen</small></span><span aria-hidden="true">›</span></button>
+                    <button type="button" className="workspace-setting-link" onClick={() => openDisclosure("settings-campaigns")}><span className="workspace-card-icon" aria-hidden="true">▦</span><span><strong>Kampagnen & Themen</strong><small>Leitfäden, Gesprächsziele und Vorbereitungsfragen</small></span><span aria-hidden="true">›</span></button>
+                    {currentUser?.role === "master" ? <button type="button" className="workspace-setting-link" onClick={() => openDisclosure("settings-users")}><span className="workspace-card-icon purple" aria-hidden="true">♙</span><span><strong>Benutzer & Rechte</strong><small>Nutzerkonten, Berechtigungen und Zugänge</small></span><span aria-hidden="true">›</span></button> : null}
+                    <button type="button" className="workspace-setting-link" onClick={() => openDisclosure("settings-phones")}><span className="workspace-card-icon green" aria-hidden="true">☎</span><span><strong>Telefonie & Rufnummern</strong><small>Verfügbare und zugewiesene Rufnummern</small></span><span aria-hidden="true">›</span></button>
+                  </nav>
+                </section>
+                <div className="workspace-page">
+                  <section className="workspace-card">
+                    <div className="workspace-card-heading"><div className="workspace-heading-title"><span className="workspace-card-icon amber" aria-hidden="true">✦</span><div><h3>Lernempfehlungen</h3><p>Gloria lernt aus Gesprächen</p></div></div><button type="button" className="link-button" onClick={() => openDisclosure("settings-learning")}>Ansehen →</button></div>
+                    <div className="workspace-card-body"><p className="subtle">Vorschläge prüfen und entscheiden, welche Verbesserungen übernommen werden.</p><span className="workspace-count">{learning.insights.length} Themen mit Empfehlungen</span></div>
+                  </section>
+                  <section className="workspace-card">
+                    <div className="workspace-card-heading"><div className="workspace-heading-title"><span className="workspace-card-icon" aria-hidden="true">▦</span><div><h3>Kampagnenthemen</h3><p>Ihre Themen auf einen Blick</p></div></div><button type="button" className="link-button" onClick={() => openDisclosure("settings-campaigns")}>Alle Themen →</button></div>
+                    <div className="workspace-card-body workspace-settings-links">
+                      {playbookTopicOptions.slice(0, 3).map((topic) => <button type="button" key={topic} className="workspace-setting-link" onClick={() => { selectPlaybookTopic(topic); openDisclosure("settings-campaigns"); }}><span className="workspace-card-icon" aria-hidden="true">•</span><span><strong>{topic}</strong><small>Leitfaden und Fragen</small></span><span aria-hidden="true">›</span></button>)}
+                    </div>
+                  </section>
                 </div>
-                <div className="settings-landing-stats">
-                  <div><small>Kampagnenthemen</small><strong>{playbookTopicOptions.length}</strong></div>
-                  {currentUser?.role === "master" ? <div><small>Nutzerkonten</small><strong>{adminUsers.length}</strong></div> : null}
-                </div>
-                <nav className="settings-shortcuts" aria-label="Einstellungsbereiche">
-                  <button type="button" onClick={() => openSettingsSection("settings-learning")}>Lernempfehlungen</button>
-                  <button type="button" onClick={() => openSettingsSection("settings-campaigns")}>Kampagnen</button>
-                  {currentUser?.role === "master" ? (
-                    <button type="button" onClick={() => openSettingsSection("settings-users")}>Benutzer & Rechte</button>
-                  ) : null}
-                </nav>
-              </section>
+              </div>
 
               <CollapsiblePanel id="settings-learning" title="Lernempfehlungen" collapsible defaultOpen={false}>
                 <div className="mini-panel top-gap">
@@ -3435,7 +3535,7 @@ export default function HomePage() {
                 </div>
               </CollapsiblePanel>
 
-              <CollapsiblePanel id="settings-campaigns" title="Kampagnenthemen & Gesprächsleitfäden" collapsible defaultOpen>
+              <CollapsiblePanel id="settings-campaigns" title="Kampagnenthemen & Gesprächsleitfäden" collapsible defaultOpen={false}>
                 <div className="row spread">
                       <h2>Kampagnenthemen & Gesprächsleitfäden</h2>
                   <div className="row">
@@ -4384,7 +4484,7 @@ export default function HomePage() {
                       </table>
                     </div>
 
-                    <div className="mini-panel top-gap">
+                    <div id="settings-phones" className="mini-panel top-gap">
                       <h3>Telefonnummern verwalten</h3>
                       <p className="subtle">
                         Hier sehen Sie alle hinterlegten Telefonnummern und können neue Nummern direkt einem Benutzer zuweisen.
@@ -4460,7 +4560,7 @@ export default function HomePage() {
                     </div>
                   </>
                 ) : (
-                  <>
+                  <div id="settings-phones">
                     <p className="subtle">Ihre zugewiesenen Rufnummern:</p>
                     <table className="top-gap">
                       <thead>
@@ -4476,7 +4576,7 @@ export default function HomePage() {
                         ))}
                       </tbody>
                     </table>
-                  </>
+                  </div>
                 )}
               </CollapsiblePanel>
       </section>

@@ -153,6 +153,8 @@ export default function GloriaCalendar({ entries, leads, onOpenReport, onOpenCon
   const selectedLead = leads.find((lead) => lead.id === selected?.leadId);
   const navigate = (offset: number) => setAnchor(moveCalendarDate(anchor, view, offset));
   const periodCount = new Set(days.flatMap((day) => (byDay.get(dateKey(day)) || []).map((entry) => entry.id))).size;
+  const upcoming = entries.filter((entry) => (kind === "all" || entry.kind === kind) && Date.parse(entry.at) >= Date.now())
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(0, 5);
   return (
     <section className={styles.calendar} aria-label="Gemeinsamer Kalender">
       <header className={styles.toolbar}>
@@ -195,6 +197,9 @@ export default function GloriaCalendar({ entries, leads, onOpenReport, onOpenCon
             </div>
           </div>
           <aside className={styles.dayDetails}>
+            <h4>Als Nächstes</h4>
+            {upcoming.length ? upcoming.map(renderEvent) : <p>Keine kommenden Einträge für diese Auswahl.</p>}
+            <hr />
             <h4>{anchor.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}</h4>
             {(byDay.get(selectedDay) || []).map(renderEvent)}
             {!(byDay.get(selectedDay) || []).length ? <p>Keine Einträge an diesem Tag.</p> : null}

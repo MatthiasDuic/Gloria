@@ -2431,7 +2431,6 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     const upcoming = calendarEntries.filter((entry) => Date.parse(entry.at) >= Date.now()).slice(0, 5);
     const overdue = callbacks.filter((entry) => Date.parse(entry.at) < Date.now()).length;
     const openTasks = data.leads.flatMap((lead) => lead.tasks || []).filter((task) => task.status === "open").length;
-    const customerCount = companyCustomers.length;
     const shortcuts: Array<{ title: string; text: string; count: number; workspace: CrmWorkspace; tab?: CrmCampaignTab; icon: string }> = [
       { title: "Firmenlisten", text: "CRM-Firmenlisten für Kampagnen vorbereiten", count: firmLists.length, workspace: "campaigns", icon: "↗" },
       { title: "Termin-Interessenten", text: "Termine prüfen und Kunden übernehmen", count: appointmentProspects.length, workspace: "campaigns", tab: "prospects", icon: "✓" },
@@ -2441,32 +2440,6 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
     ];
     return (
       <div className="dashboard-view">
-        <div className="workspace-heading">
-          <div><div className="eyebrow">Ihr Arbeitsbereich</div><h2>Alles im Blick. Direkt zur nächsten Aktion.</h2><p>Kampagnen entwickeln Interessenten. Ihr Kundenbestand bleibt davon getrennt.</p></div>
-          <span className="date-chip">{new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}</span>
-        </div>
-        <section className="kpi-grid">
-          <article className="kpi-card primary">
-            <div className="kpi-label">Heute geplant</div>
-            <div className="kpi-value">{todaysEntries.length}</div>
-            <div className="kpi-sub">Termine und Wiedervorlagen</div>
-          </article>
-          <article className="kpi-card">
-            <div className="kpi-label">Kundenbestand</div>
-            <div className="kpi-value">{customerCount}</div>
-            <div className="kpi-sub">Kunden</div>
-          </article>
-          <article className="kpi-card">
-            <div className="kpi-label">Zur Übernahme</div>
-            <div className="kpi-value">{appointmentProspects.length}</div>
-            <div className="kpi-sub">Termin-Interessenten zur Prüfung</div>
-          </article>
-          <article className="kpi-card">
-            <div className="kpi-label">Offene Aufgaben</div>
-            <div className="kpi-value">{openTasks}</div>
-            <div className="kpi-sub">{overdue} überfällige Wiedervorlagen</div>
-          </article>
-        </section>
         <section aria-label="Schnellzugriffe" className="shortcut-grid">
           {shortcuts.map((shortcut) => (
             <button className="shortcut-card" key={shortcut.title} onClick={() => navigateWorkspace(shortcut.workspace, shortcut.tab)}>
@@ -2484,6 +2457,10 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           <div className="surface">
             <h3>Kampagnen-Ergebnisse</h3>
             <div className="stats-grid">
+              <div className="stat"><span>Heute geplant</span><strong>{todaysEntries.length}</strong></div>
+              <div className="stat"><span>Termin-Interessenten</span><strong>{appointmentProspects.length}</strong></div>
+              <div className="stat"><span>Offene Aufgaben</span><strong>{openTasks}</strong></div>
+              <div className="stat"><span>Überfällige Wiedervorlagen</span><strong>{overdue}</strong></div>
               <div className="stat"><span>Gespräche / Reports</span><strong>{reportingStats.total}</strong></div>
               <div className="stat"><span>Terminquote</span><strong>{reportingStats.appointmentRate}%</strong></div>
               <div className="stat"><span>Aktive Kampagnen</span><strong>{importedLists.filter((list) => list.active || list.currentlyDialing).length}</strong></div>
@@ -3761,6 +3738,15 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
 
   const crmWorkspace = (
     <div className={`gloria-crm app-container ${embedded ? "embedded" : ""}`}>
+      {activeView === "dashboard" || activeView === "companies" ? <div className="crm-overview">
+        <div className="workspace-intro"><h2>Ihr CRM-Arbeitsbereich</h2><p>Kampagnen und Kunden übersichtlich verwalten.</p></div>
+        <div className="workspace-metrics four" aria-label="CRM-Übersicht">
+          <div className="workspace-metric"><span className="workspace-metric-icon" aria-hidden="true">◫</span><div><strong>{companyCustomers.length}</strong><span>Kunden</span></div></div>
+          <div className="workspace-metric"><span className="workspace-metric-icon purple" aria-hidden="true">▦</span><div><strong>{importedLists.filter((list) => list.active || list.currentlyDialing).length}</strong><span>Aktive Kampagnen</span></div></div>
+          <div className="workspace-metric"><span className="workspace-metric-icon amber" aria-hidden="true">↻</span><div><strong>{callbacks.length}</strong><span>Offene Follow-ups</span></div></div>
+          <div className="workspace-metric"><span className="workspace-metric-icon green" aria-hidden="true">✓</span><div><strong>{reportingStats.appointments}</strong><span>Termine in CRM-Reports</span></div></div>
+        </div>
+      </div> : null}
       <nav className={`app-nav ${embedded ? "embedded" : ""}`} aria-label="CRM-Arbeitsbereiche">
         {([
           ["dashboard", "Dashboard"], ["campaigns", "Kampagnen"], ["companies", "Kunden"],
@@ -5659,6 +5645,44 @@ export default function CRMDashboard({ embedded = false }: { embedded?: boolean 
           .gloria-crm .modal {
             padding: 20px;
           }
+        }
+
+        .gloria-crm.app-container.embedded {
+          border: 0;
+          border-radius: 0;
+          box-shadow: none;
+          overflow: visible;
+        }
+        .gloria-crm .crm-overview {
+          display: grid;
+          gap: 18px;
+          margin-bottom: 18px;
+        }
+        .gloria-crm .app-nav,
+        .gloria-crm .app-nav.embedded {
+          border: 1px solid #e0e7f1;
+          border-radius: 14px;
+          padding: 0.6rem;
+          background: #fff;
+        }
+        .gloria-crm .app-nav.embedded .nav-btn {
+          border-radius: 8px;
+        }
+        .gloria-crm .app-nav.embedded .nav-btn.active {
+          background: #edf2f9;
+          border-color: transparent;
+          box-shadow: none;
+        }
+        .gloria-crm.app-container.embedded .app-main {
+          padding: 18px 0 0;
+        }
+        .gloria-crm .contacts-table thead {
+          border: 0;
+          background: #f8fafd;
+        }
+        .gloria-crm .contacts-table th {
+          color: #647592;
+          border-bottom: 1px solid #e8eef5;
         }
       `}</style>
     </div>
