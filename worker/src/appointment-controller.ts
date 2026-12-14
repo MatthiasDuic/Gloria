@@ -131,7 +131,12 @@ function analyzeAppointmentPreference(text: string): { value?: "morning" | "afte
 
 function analyzeAppointmentMode(text: string): AppointmentModeSignal {
   const mentioned = /\b(?:digital|online|teams|video(?:termin|call)?|persönlich|persoenlich|vor\s+ort|agentur)\b/i.test(text);
-  const question = /\?/.test(text) && mentioned;
+  const asksForExplanation = /\?/.test(text)
+    && /\b(?:was|wie|warum|wieso|weshalb|welche[rs]?|bedeutet|heißt|unterschied|gemeint)\b/i.test(text);
+  const asksToCompareModes = /\?/.test(text)
+    && /\b(?:digital|online|teams|video(?:termin|call)?)\b/i.test(text)
+    && /\b(?:persönlich|persoenlich|vor\s+ort)\b/i.test(text);
+  const question = mentioned && (asksForExplanation || asksToCompareModes);
   const candidates: Array<{ value: AppointmentMode; index: number; preferred: boolean }> = [];
   const negated: Array<{ value: AppointmentMode; index: number }> = [];
 

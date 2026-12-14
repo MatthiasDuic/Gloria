@@ -124,6 +124,20 @@ test("treats a personal choice as an appointment at the customer without asking 
   assert.equal(detectAppointmentMode([{ role: "user", text: "In Ihrer Agentur." }]), undefined);
 });
 
+test("accepts a one-word appointment mode even when ASR adds question punctuation", () => {
+  const slot = "Montag, 9. November um 08:30 Uhr";
+  const transition = advanceAppointmentRouting({ selectedAppointmentSlot: slot }, [
+    { role: "assistant", text: "Soll der Termin persönlich oder digital stattfinden?" },
+    { role: "user", text: "Persönlich?" },
+  ], freeSlots);
+
+  assert.equal(transition.readyToBook, true);
+  assert.equal(transition.state.appointmentMode, "Beim Kunden vor Ort");
+  assert.equal(transition.state.selectedAppointmentSlot, slot);
+  assert.equal(detectAppointmentMode([{ role: "user", text: "Digital?" }]), "Microsoft Teams");
+  assert.equal(detectAppointmentMode([{ role: "user", text: "Was bedeutet digital?" }]), undefined);
+});
+
 test("matches numeric and spoken tool times to the canonical calendar slot", () => {
   const slots = "FREIE TERMIN-VORSCHLÄGE:\n- Montag, 9. November um 08:30 Uhr\n- Dienstag, 10. November um 08:30 Uhr";
   assert.equal(findSuppliedAppointmentSlot(slots, "Montag, 9. November um 8:30 Uhr"), "Montag, 9. November um 08:30 Uhr");

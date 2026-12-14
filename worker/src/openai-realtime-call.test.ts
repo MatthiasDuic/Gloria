@@ -1360,7 +1360,7 @@ test("PKV kurz does not collect unspecified health data after booking", { timeou
     assert.equal(await say("Ja, gerne.", 3), "Passt es Ihnen eher vormittags oder nachmittags?");
     assert.match(await say("Am Vormittag.", 4), /Welcher Termin passt Ihnen besser/);
     assert.equal(await say("Den zweiten bitte.", 5), "Soll der Termin persönlich oder digital stattfinden?");
-    const confirmation = await say("Persönlich.", 6);
+    const confirmation = await say("Persönlich?", 6);
     assert.match(confirmation, /ist bestätigt.*E-Mail-Adresse/);
     assert.doesNotMatch(confirmation, /Gesundheitsangaben|Diagnosen|Geburtsdatum/);
     const farewell = await say("Nein, danke.", 7);
