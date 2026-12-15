@@ -371,6 +371,18 @@ const REVIEW_FIELD_LABELS: Record<ReviewField, string> = {
   preparationQuestions: "Fragen nach bestätigtem Termin",
 };
 
+function ticketDotClass(status: string) {
+  return status === "erledigt" ? "green" : status === "in Prüfung" ? "yellow" : "grey";
+}
+
+function formatTicketDuration(ms: number) {
+  const minutes = Math.round(ms / 60000);
+  if (minutes < 60) return `${Math.max(minutes, 1)} Min.`;
+  const hours = minutes / 60;
+  if (hours < 48) return `${hours.toFixed(1).replace(".", ",")} Std.`;
+  return `${(hours / 24).toFixed(1).replace(".", ",")} Tage`;
+}
+
 type ReportTicket = {
   id: string;
   reporterName: string;
@@ -381,6 +393,7 @@ type ReportTicket = {
   status: "offen" | "in Prüfung" | "erledigt";
   masterNote: string;
   createdAt: string;
+  closedAt?: string;
 };
 
 const TOPIC_POLICY_EDITABLE_FIELDS: Array<keyof TopicPolicyConfig> = [
@@ -1066,6 +1079,7 @@ export default function HomePage() {
   const [reviewLoading, setReviewLoading] = useState<ReviewField | null>(null);
   const [reportTicketTarget, setReportTicketTarget] = useState<DashboardData["reports"][number] | null>(null);
   const [ticketNote, setTicketNote] = useState("");
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [tickets, setTickets] = useState<ReportTicket[]>([]);
   const [ticketsError, setTicketsError] = useState<string | null>(null);
   const [manualCallbackDraft, setManualCallbackDraft] = useState<{ entry: CrmCalendarEntry; at: string } | null>(null);
@@ -3506,40 +3520,42 @@ export default function HomePage() {
       {activeView === "tickets" && currentUser ? (
       <section className="workspace-page top-section">
         <div className="workspace-intro"><h2>Tickets</h2><p>{currentUser.role === "master" ? "Von Nutzern gemeldete Gesprächsreports." : "Ihre gemeldeten Gesprächsreports und deren Bearbeitungsstatus."}</p></div>
-        {ticketsError ? <p>{ticketsError}</p> : null}
-        {tickets.length === 0 && !ticketsError ? <p>Keine Tickets vorhanden.</p> : null}
-        {tickets.map((ticket) => (
-          <section className="workspace-card" key={ticket.id} style={{ marginBottom: 16 }}>
-            <div className="workspace-card-body">
-              <h3>{ticket.report.company} · {ticket.report.topic}</h3>
-              <p><strong>Gemeldet von:</strong> {ticket.reporterName} am {formatDate(ticket.createdAt)}</p>
-              <p style={{ whiteSpace: "pre-wrap" }}><strong>Problem:</strong> {ticket.note}</p>
-              <details>
-                <summary>Kompletter Report</summary>
-                <p>Ansprechpartner: {ticket.report.contactName || "-"} · Ergebnis: {ticket.report.outcome} · Call SID: {ticket.callSid || "-"}</p>
-                <p style={{ whiteSpace: "pre-wrap" }}>{ticket.report.summary}</p>
-                <pre style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify(ticket.report, null, 2)}</pre>
-                {ticket.callSid && currentUser.role === "master" ? <a href={`/api/reports/transcript?callSid=${encodeURIComponent(ticket.callSid)}`} target="_blank" rel="noreferrer">Transkript öffnen</a> : null}
-              </details>
-              {currentUser.role === "master" ? (<>
-              <label>Status
-                <select value={ticket.status} onChange={(event) => void updateTicket(ticket.id, { status: event.target.value as ReportTicket["status"] })}>
-                  <option value="offen">offen</option>
-                  <option value="in Prüfung">in Prüfung</option>
-                  <option value="erledigt">erledigt</option>
-                </select>
-              </label>
-              <label>Notiz des Masters
-                <textarea rows={2} defaultValue={ticket.masterNote} onBlur={(event) => { if (event.target.value !== ticket.masterNote) void updateTicket(ticket.id, { masterNote: event.target.value }); }} />
-              </label>
-              <button type="button" className="btn danger" onClick={() => void removeTicket(ticket.id)}>Ticket löschen</button>
-              </>) : (<>
-                <p><strong>Status:</strong> {ticket.status}</p>
-                {ticket.masterNote ? <p style={{ whiteSpace: "pre-wrap" }}><strong>Rückmeldung:</strong> {ticket.masterNote}</p> : null}
-              </>)}
+        {(() => {
+          const open = tickets.filter((t) => t.status === "offen").length;
+          const inReview = tickets.filter((t) => t.status === "in Prüfung").length;
+          const done = tickets.filter((t) => t.status === "erledigt").length;
+          const durations = tickets.filter((t) => t.closedAt).map((t) => new Date(t.closedAt as string).getTime() - new Date(t.createdAt).getTime()).filter((ms) => ms >= 0);
+          const avgLabel = durations.length ? formatTicketDuration(durations.reduce((a, b) => a + b, 0) / durations.length) : "–";
+          return (
+            <div className="workspace-metrics four" aria-label="Ticketübersicht">
+              <div className="workspace-metric"><span className="workspace-metric-icon" aria-hidden="true">✉</span><div><strong>{tickets.length}</strong><span>Tickets gesamt</span></div></div>
+              <div className="workspace-metric"><span className="ticket-dot grey" aria-hidden="true" /><div><strong>{open}</strong><span>Offen</span></div></div>
+              <div className="workspace-metric"><span className="ticket-dot yellow" aria-hidden="true" /><div><strong>{inReview}</strong><span>In Prüfung</span></div></div>
+              <div className="workspace-metric"><span className="ticket-dot green" aria-hidden="true" /><div><strong>{done}</strong><span>Erledigt · Ø Dauer {avgLabel}</span></div></div>
             </div>
-          </section>
-        ))}
+          );
+        })()}
+        {ticketsError ? <p>{ticketsError}</p> : null}
+        {tickets.length === 0 && !ticketsError ? <p className="subtle">Keine Tickets vorhanden.</p> : (
+          <ul className="ticket-list">
+            {tickets.map((ticket) => (
+              <li key={ticket.id}>
+                <button type="button" className="ticket-row" onClick={() => { setSelectedTicketId(ticket.id); setSelectedReport(ticket.report as unknown as DashboardData["reports"][number]); }}>
+                  <span className={`ticket-dot ${ticketDotClass(ticket.status)}`} title={ticket.status} aria-label={`Status: ${ticket.status}`} />
+                  <span className="ticket-row-main">
+                    <strong>{ticket.report.company}</strong>
+                    <small>{ticket.report.topic}{currentUser.role === "master" ? ` · ${ticket.reporterName}` : ""}</small>
+                  </span>
+                  <span className="ticket-row-note" title={ticket.note}>{ticket.note}</span>
+                  <span className="ticket-row-dates">
+                    <small>Gemeldet {formatDate(ticket.createdAt)}</small>
+                    <small>{ticket.closedAt ? `Erledigt ${formatDate(ticket.closedAt)}` : ticket.status}</small>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
       ) : null}
 
@@ -5021,6 +5037,7 @@ export default function HomePage() {
       })()}
 
       {selectedReport && (() => {
+        const openTicket = selectedTicketId ? tickets.find((entry) => entry.id === selectedTicketId) : undefined;
         const conversationLines = buildConversationLines(selectedReport.summary || "");
         const timelineEntries = transcriptEvents.length > 0
           ? transcriptEvents
@@ -5044,9 +5061,36 @@ export default function HomePage() {
           : null;
 
         return (
-          <div className="modal-overlay" onClick={() => setSelectedReport(null)}>
+          <div className="modal-overlay" onClick={() => { setSelectedReport(null); setSelectedTicketId(null); }}>
             <div className="modal" onClick={(event) => event.stopPropagation()}>
-              <button className="modal-close" onClick={() => setSelectedReport(null)}>✕</button>
+              <button className="modal-close" onClick={() => { setSelectedReport(null); setSelectedTicketId(null); }}>✕</button>
+              {openTicket && openTicket.reportId === selectedReport.id ? (
+                <div className="ticket-panel">
+                  <div className="ticket-panel-head">
+                    <span className={`ticket-dot ${ticketDotClass(openTicket.status)}`} aria-hidden="true" />
+                    <strong>Ticket: {openTicket.status}</strong>
+                  </div>
+                  <p className="subtle">Gemeldet von {openTicket.reporterName || "–"} am {formatDate(openTicket.createdAt)} · Abschließend bearbeitet: {openTicket.closedAt ? formatDate(openTicket.closedAt) : "noch nicht"}</p>
+                  <p className="summary-box" style={{ whiteSpace: "pre-wrap" }}><strong>Hinweis des Nutzers:</strong>{"\n"}{openTicket.note}</p>
+                  {currentUser?.role === "master" ? (
+                    <div className="ticket-panel-controls">
+                      <label>Status
+                        <select value={openTicket.status} onChange={(event) => void updateTicket(openTicket.id, { status: event.target.value as ReportTicket["status"] })}>
+                          <option value="offen">offen</option>
+                          <option value="in Prüfung">in Prüfung</option>
+                          <option value="erledigt">erledigt</option>
+                        </select>
+                      </label>
+                      <label>Notiz / Rückmeldung
+                        <textarea rows={2} defaultValue={openTicket.masterNote} onBlur={(event) => { if (event.target.value !== openTicket.masterNote) void updateTicket(openTicket.id, { masterNote: event.target.value }); }} />
+                      </label>
+                      <button type="button" className="btn danger" onClick={() => { void removeTicket(openTicket.id); setSelectedReport(null); setSelectedTicketId(null); }}>Ticket löschen</button>
+                    </div>
+                  ) : openTicket.masterNote ? (
+                    <p className="summary-box" style={{ whiteSpace: "pre-wrap" }}><strong>Rückmeldung:</strong>{"\n"}{openTicket.masterNote}</p>
+                  ) : null}
+                </div>
+              ) : null}
               <h2>{selectedReport.company}</h2>
               <div className="row" style={{ marginTop: 8 }}>
                 <span className={`status ${selectedReport.outcome === "Absage" ? "absage" : selectedReport.outcome === "Wiedervorlage" ? "wiedervorlage" : ""}`} title={formatOutcomeLabel(selectedReport.outcome)}>
@@ -5208,6 +5252,7 @@ export default function HomePage() {
                 </div>
 
                 {/* Delete whole report */}
+                {!openTicket ? (
                 <div className="report-detail-field report-detail-full" style={{ borderTop: "1px solid var(--mist-200)", paddingTop: 14, marginTop: 4 }}>
                   <button
                     className="btn danger"
@@ -5215,6 +5260,7 @@ export default function HomePage() {
                     disabled={busy}
                   >Report komplett löschen</button>
                 </div>
+                ) : null}
               </div>
             </div>
           </div>

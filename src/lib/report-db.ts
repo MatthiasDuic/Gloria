@@ -1069,6 +1069,7 @@ async function initializeSchema() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS gloria_report_tickets_status_idx ON gloria_report_tickets (status, created_at DESC);
+    ALTER TABLE gloria_report_tickets ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
   `);
 
   schemaReady = true;
@@ -1089,6 +1090,7 @@ export type ReportTicket = {
   masterNote: string;
   createdAt: string;
   updatedAt: string;
+  closedAt?: string;
 };
 
 function mapTicketRow(row: Record<string, unknown>): ReportTicket {
@@ -1104,6 +1106,7 @@ function mapTicketRow(row: Record<string, unknown>): ReportTicket {
     masterNote: String(row.master_note || ""),
     createdAt: new Date(String(row.created_at)).toISOString(),
     updatedAt: new Date(String(row.updated_at)).toISOString(),
+    closedAt: row.closed_at ? new Date(String(row.closed_at)).toISOString() : undefined,
   };
 }
 
@@ -1152,7 +1155,12 @@ export async function updateReportTicket(
   await ensureSchema();
   const result = await getPool().query(
     `UPDATE gloria_report_tickets
-        SET status = COALESCE($2, status), master_note = COALESCE($3, master_note), updated_at = now()
+        SET status = COALESCE($2::text, status),
+            master_note = COALESCE($3, master_note),
+            closed_at = CASE WHEN $2::text = 'erledigt' THEN COALESCE(closed_at, now())
+                             WHEN $2::text IS NOT NULL THEN NULL
+                             ELSE closed_at END,
+            updated_at = now()
       WHERE id = $1 RETURNING *`,
     [id, patch.status ?? null, patch.masterNote ?? null],
   );
