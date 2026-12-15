@@ -6,6 +6,9 @@ export const TopicPolicyPayloadSchema = z
     id: z.string().optional(),
     topic: z.string().trim().min(1).max(120).optional(),
     callObjective: z.string().max(5000).optional(),
+    greetingStyle: z.enum(["icebreaker", "plain", ""]).optional(),
+    icebreakerText: z.string().max(300).optional(),
+    speakingStyle: z.enum(["neutral", "warm", "concise", ""]).optional(),
     knowledgeSources: z.array(z.string().trim().min(1).max(2048)).max(6).optional(),
     topicSummary: z.string().optional(),
     behavior: z.string().optional(),
@@ -89,7 +92,21 @@ export const TOPIC_POLICY_JSON_SCHEMA_V1 = {
     },
     preparationQuestions: {
       type: "string",
-      description: "Optionale Vorbereitungsfragen nach bestätigtem Termin; Gesundheitsangaben erst nach ausdrücklicher Einwilligung erfragen.",
+      description: "Optionale Vorbereitungsfragen nach bestätigtem Termin, eine Frage pro Zeile, wörtlich so, wie Gloria sie stellt (keine Anweisungen). Gesundheitsangaben erst nach ausdrücklicher Einwilligung erfragen.",
+    },
+    greetingStyle: {
+      type: "string",
+      enum: ["icebreaker", "plain"],
+      description: "Begrüßung beim Entscheider: mit kurzem Eisbrecher oder ohne.",
+    },
+    icebreakerText: {
+      type: "string",
+      description: "Eigener Eisbrecher-Satz (nur bei greetingStyle icebreaker).",
+    },
+    speakingStyle: {
+      type: "string",
+      enum: ["neutral", "warm", "concise"],
+      description: "Sprechstil: sachlich, warm und persönlich oder besonders kurz.",
     },
     greetingGatekeeper: { type: "string" },
     greetingDecisionMaker: { type: "string" },

@@ -14,6 +14,9 @@ export type TopicPolicyFields = {
   requiredQuestions?: string;
   aiKeyInfo?: string;
   receptionTopicReason?: string;
+  greetingStyle?: "icebreaker" | "plain";
+  icebreakerText?: string;
+  speakingStyle?: "neutral" | "warm" | "concise";
   problemBuildup?: string;
   conceptTransition?: string;
   appointmentConfirmation?: string;
@@ -151,6 +154,12 @@ export async function loadTopicPolicy(opts: {
   }
 }
 
+const SPEAKING_STYLE_RULES: Record<string, string> = {
+  neutral: "Sachlich, freundlich und professionell.",
+  warm: "Warm, persönlich und zugewandt; kurze, natürliche Sätze, ohne aufdringlich zu wirken.",
+  concise: "Besonders kurz und auf den Punkt; höchstens ein bis zwei kurze Sätze pro Antwort.",
+};
+
 export function topicPolicyToSystemPrompt(policy: TopicPolicyFields): string {
   const topic = (policy.topic || "").trim();
   const objective = (policy.callObjective || "").trim();
@@ -169,6 +178,8 @@ export function topicPolicyToSystemPrompt(policy: TopicPolicyFields): string {
     "Führe den folgenden Auftrag für Gloria mit den Kampagneninformationen als fachlicher Grundlage aus. Nutze Name, Auftrag und Fachwissen als Orientierung, nicht als Skript. OpenAI soll die letzte Äußerung, erkennbare Gesprächsabsicht, Stimmung, Unterbrechungen und verfügbares Zeitfenster verstehen und darauf natürlich reagieren. Beantworte zuerst das tatsächlich Gesagte; stelle höchstens eine passende Hauptfrage. Lies keine Textbausteine oder Fragenkataloge ab. Der Auftrag setzt die allgemeinen Regeln zu Transparenz, Freiwilligkeit, Datenschutz und respektvollem Umgang mit einem Nein nicht außer Kraft.",
   ];
   if (topic) parts.push(`KAMPAGNE: ${topic}`);
+  const styleRule = SPEAKING_STYLE_RULES[policy.speakingStyle || "neutral"];
+  if (policy.speakingStyle && styleRule) parts.push(`SPRECHSTIL: ${styleRule}`);
   if (objective) {
     parts.push(
       "",

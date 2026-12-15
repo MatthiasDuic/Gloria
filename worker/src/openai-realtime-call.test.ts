@@ -2196,3 +2196,11 @@ test("passes imported campaign knowledge into the realtime session", () => {
   assert.match(instructions, /Gesprächsthema: Betriebliche Krankenversicherung/);
   assert.doesNotMatch(instructions, /Laut PKV Verband|Einstiegsbeitrag|Zehn-Jahres-Beispielrechnung/);
 });
+
+test("greetingStyle controls the icebreaker in the decision-maker opening", () => {
+  const base = { topic: "PKV" as never, policyTopic: "PKV" };
+  assert.match(buildDecisionMakerTopicQuestion(base), /Weltherrschaft/);
+  assert.doesNotMatch(buildDecisionMakerTopicQuestion({ ...base, greetingStyle: "plain" }), /Weltherrschaft/);
+  assert.match(buildDecisionMakerTopicQuestion({ ...base, greetingStyle: "icebreaker", icebreakerText: "Kurz durchatmen." }), /^Kurz durchatmen\./);
+  assert.doesNotMatch(buildDecisionMakerTopicQuestion({ ...base, greetingStyle: "icebreaker", isCallback: true }), /Weltherrschaft/);
+});

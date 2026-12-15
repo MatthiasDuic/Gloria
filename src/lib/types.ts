@@ -204,6 +204,9 @@ export interface Lead {
   attempts: number;
 }
 
+export type GreetingStyle = "icebreaker" | "plain" | "";
+export type SpeakingStyle = "neutral" | "warm" | "concise" | "";
+
 export interface TopicPolicyConfig {
   id: string;
   topic: Topic;
@@ -233,6 +236,12 @@ export interface TopicPolicyConfig {
   exampleSentences?: string;
   /** Ziel des Anrufs; was Gloria mit dem Gespräch erreichen will. */
   callObjective?: string;
+  /** Begrüßung beim Entscheider: mit kurzem Eisbrecher oder ohne. Ohne Angabe gilt das bisherige Standardverhalten. */
+  greetingStyle?: GreetingStyle;
+  /** Eigener Eisbrecher-Satz; nur wirksam bei greetingStyle "icebreaker". */
+  icebreakerText?: string;
+  /** Sprechstil für das gesamte Gespräch. Ohne Angabe gilt der Standard. */
+  speakingStyle?: SpeakingStyle;
   /** Öffentliche HTTPS-Seiten, deren Inhalte Gloria als Kampagnenwissen verwenden darf. */
   knowledgeSources?: string[];
   /** Beim Speichern bzw. durch den täglichen Aktualisierungsjob abgerufene Seiteninhalte. */

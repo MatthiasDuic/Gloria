@@ -361,8 +361,20 @@ function pickText(value: string | undefined, fallback?: string) {
   return fallback ?? "";
 }
 
+const SUGGESTED_OBJECTIVE = (topic: string) =>
+  `Thema: ${topic}\nZiel: Finde in einem kurzen Gespräch heraus, ob ein Beratungstermin zu diesem Thema sinnvoll ist.\nVorgehen: Nenne den Anlass in einem Satz, stelle eine passende Frage zur Situation der Person, erkläre den Nutzen kurz und vereinbare bei echtem Interesse einen Termin. Bei Ablehnung respektvoll beenden.`;
+
+const SUGGESTED_GUARDRAILS =
+  "Kurze Dialogzüge, keine Monologe. Immer nur eine Hauptfrage zur Zeit. Keine erfundenen Fakten und keine Leistungszusagen. Ein Nein respektvoll akzeptieren.";
+
+const SUGGESTED_PREPARATION_QUESTIONS =
+  "Gibt es etwas, das wir für den Termin vorbereiten sollen?\nWelche Themen sind Ihnen im Gespräch besonders wichtig?";
+
 const TOPIC_POLICY_EDITABLE_FIELDS: Array<keyof TopicPolicyConfig> = [
   "callObjective",
+  "greetingStyle",
+  "icebreakerText",
+  "speakingStyle",
   "topicSummary",
   "behavior",
   "conversationGuardrails",
@@ -650,6 +662,9 @@ function buildDraftFromPreset(topic: Topic, existing?: Partial<TopicPolicyConfig
     id: existing?.id || `topic-policy-${topic.toLowerCase().replace(/\s+/g, "-")}`,
     topic,
     callObjective: pickText(existing?.callObjective, preset.callObjective),
+    greetingStyle: existing?.greetingStyle,
+    icebreakerText: existing?.icebreakerText,
+    speakingStyle: existing?.speakingStyle,
     topicSummary: pickText(existing?.topicSummary, preset.topicSummary),
     behavior: pickText(existing?.behavior, preset.behavior),
     conversationGuardrails: pickText(existing?.conversationGuardrails, preset.conversationGuardrails),
@@ -1950,6 +1965,9 @@ export default function HomePage() {
       id: draft.id,
       topic: draft.topic,
       callObjective: draft.callObjective || "",
+      greetingStyle: draft.greetingStyle ?? "",
+      icebreakerText: draft.icebreakerText || "",
+      speakingStyle: draft.speakingStyle ?? "",
       topicSummary: draft.topicSummary || "",
       behavior: draft.behavior || "",
       conversationGuardrails: draft.conversationGuardrails || "",
@@ -3699,6 +3717,12 @@ export default function HomePage() {
                         </label>
                         <label>
                           Auftrag für Gloria
+                          {!sharedCampaignReadOnly ? (
+                            <button type="button" className="btn ghost" onClick={() => setDraftScripts((current) => ({
+                              ...current,
+                              [detailTopic]: { ...current[detailTopic], callObjective: SUGGESTED_OBJECTIVE(detailTopic) },
+                            }))}>Vorschlag einfügen</button>
+                          ) : null}
                           <textarea
                             value={activeDraft.callObjective ?? ""}
                             readOnly={sharedCampaignReadOnly}
@@ -3715,7 +3739,61 @@ export default function HomePage() {
                           </span>
                         </label>
                         <label className="full-row">
+                          Begrüßung beim Entscheider
+                          <select
+                            value={activeDraft.greetingStyle ?? ""}
+                            disabled={sharedCampaignReadOnly}
+                            onChange={(event) => setDraftScripts((current) => ({
+                              ...current,
+                              [detailTopic]: { ...current[detailTopic], greetingStyle: (event.target.value || undefined) as TopicPolicyConfig["greetingStyle"] },
+                            }))}
+                          >
+                            <option value="">Standard (je nach Thema)</option>
+                            <option value="icebreaker">Mit Eisbrecher</option>
+                            <option value="plain">Ohne Eisbrecher</option>
+                          </select>
+                          <span className="subtle">Gilt nur für das erste Gespräch mit dem Entscheider, nicht am Empfang und nicht bei Rückrufen.</span>
+                        </label>
+                        {activeDraft.greetingStyle === "icebreaker" ? (
+                          <label className="full-row">
+                            Eigener Eisbrecher (optional)
+                            <input
+                              value={activeDraft.icebreakerText ?? ""}
+                              readOnly={sharedCampaignReadOnly}
+                              maxLength={300}
+                              placeholder="Als KI verspreche ich: Heute keine Weltherrschaft."
+                              onChange={(event) => setDraftScripts((current) => ({
+                                ...current,
+                                [detailTopic]: { ...current[detailTopic], icebreakerText: event.target.value },
+                              }))}
+                            />
+                            <span className="subtle">Ein kurzer, harmloser Satz. Leer lassen für den Standard-Eisbrecher.</span>
+                          </label>
+                        ) : null}
+                        <label className="full-row">
+                          Sprechstil
+                          <select
+                            value={activeDraft.speakingStyle ?? ""}
+                            disabled={sharedCampaignReadOnly}
+                            onChange={(event) => setDraftScripts((current) => ({
+                              ...current,
+                              [detailTopic]: { ...current[detailTopic], speakingStyle: (event.target.value || undefined) as TopicPolicyConfig["speakingStyle"] },
+                            }))}
+                          >
+                            <option value="">Standard</option>
+                            <option value="neutral">Sachlich und professionell</option>
+                            <option value="warm">Warm und persönlich</option>
+                            <option value="concise">Besonders kurz</option>
+                          </select>
+                        </label>
+                        <label className="full-row">
                           Verbindliche Gesprächsregeln
+                          {!sharedCampaignReadOnly ? (
+                            <button type="button" className="btn ghost" onClick={() => setDraftScripts((current) => ({
+                              ...current,
+                              [detailTopic]: { ...current[detailTopic], conversationGuardrails: SUGGESTED_GUARDRAILS },
+                            }))}>Vorschlag einfügen</button>
+                          ) : null}
                           <textarea
                             value={activeDraft.conversationGuardrails ?? ""}
                             rows={5}
@@ -3728,7 +3806,13 @@ export default function HomePage() {
                         </label>
                         <label className="full-row">
                           Fragen nach bestätigtem Termin
-                          <span className="subtle">Eine Frage pro Zeile. Gloria fragt sie erst nach Terminbestätigung und Zustimmung ab.</span>
+                          <span className="subtle">Eine Frage pro Zeile, wörtlich so, wie Gloria sie stellt – keine Anweisungen. Gloria fragt sie erst nach Terminbestätigung und Zustimmung ab. Fragen zu Adresse oder Parken werden bei digitalen Terminen automatisch übersprungen.</span>
+                          {!sharedCampaignReadOnly ? (
+                            <button type="button" className="btn ghost" onClick={() => setDraftScripts((current) => ({
+                              ...current,
+                              [detailTopic]: { ...current[detailTopic], preparationQuestions: SUGGESTED_PREPARATION_QUESTIONS },
+                            }))}>Vorschlag einfügen</button>
+                          ) : null}
                           <textarea
                             value={activeDraft.preparationQuestions ?? activeDraft.pkvHealthQuestions ?? ""}
                             readOnly={sharedCampaignReadOnly}

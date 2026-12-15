@@ -96,6 +96,10 @@ export type CallContext = {
   queueDetected?: boolean;
   /** Campaign-configured short reason for the reception ("Anlass am Empfang"). */
   receptionTopicReason?: string;
+  /** Campaign greeting settings for the decision-maker opening. */
+  greetingStyle?: "icebreaker" | "plain";
+  icebreakerText?: string;
+  speakingStyle?: "neutral" | "warm" | "concise";
   /** Set when Gloria (not the remote party) initiated the hangup. */
   endedByGloria?: boolean;
   endReason?: "voicemail_detected" | "transfer_timeout" | "farewell" | "transferred" | "time_limit" | "error";

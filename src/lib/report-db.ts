@@ -2911,7 +2911,10 @@ export async function readUserScriptsFromPostgres(userId: string): Promise<Scrip
         // Topic-Policy-Felder: explizite Werte aus PostgreSQL behalten,
         // alte Playbook-Inhalte nur als Rückwärtskompatibilitätsfallback nutzen.
         callObjective: typeof data.callObjective === "string" ? data.callObjective : undefined,
-        topicSummary:
+        greetingStyle: data.greetingStyle === "icebreaker" || data.greetingStyle === "plain" ? data.greetingStyle : undefined,
+        icebreakerText: typeof data.icebreakerText === "string" ? data.icebreakerText : undefined,
+        speakingStyle: data.speakingStyle === "neutral" || data.speakingStyle === "warm" || data.speakingStyle === "concise" ? data.speakingStyle : undefined,
+                topicSummary:
           typeof data.topicSummary === "string"
             ? data.topicSummary
             : typeof data.callObjective === "string"

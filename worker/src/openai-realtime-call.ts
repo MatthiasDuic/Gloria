@@ -374,7 +374,7 @@ export function buildDecisionMakerIdentity(ctx: OwnerIdentityContext): string {
 }
 
 type DecisionMakerTopicContext = Pick<CallContext, "topic">
-  & Partial<Pick<CallContext, "policyTopic" | "callObjective" | "receptionTopicReason" | "ownerRealName" | "isCallback">>;
+  & Partial<Pick<CallContext, "policyTopic" | "callObjective" | "receptionTopicReason" | "ownerRealName" | "isCallback" | "greetingStyle" | "icebreakerText">>;
 
 export function buildDecisionMakerIntro(ctx: OwnerIdentityContext & DecisionMakerTopicContext): string {
   return `${buildDecisionMakerIdentity(ctx)} ${buildDecisionMakerTopicQuestion(ctx)}`;
@@ -384,6 +384,15 @@ export const DECISION_MAKER_TIME_QUESTION = "Passt es kurz?";
 const SHORT_PKV_INTEREST_QUESTION = "Wäre ein unverbindliches Kennenlernen dazu für Sie interessant?";
 const SHORT_PKV_REASON = "Es geht darum, wie sich Gesundheitskosten bis zum Ruhestand entwickeln können und welche Möglichkeiten es gibt, dafür vorzusorgen.";
 const AI_OPENER_JOKE = "Als KI verspreche ich: Heute keine Weltherrschaft.";
+
+type GreetingSettings = Partial<Pick<CallContext, "greetingStyle" | "icebreakerText" | "isCallback">>;
+
+/** Eisbrecher-Satz laut Kampagne; ohne Einstellung bleibt der bisherige Standard (nur PKV-Kampagnen). */
+function resolveIcebreaker(ctx: GreetingSettings, defaultOn: boolean): string {
+  if (ctx.greetingStyle === "plain") return "";
+  if (ctx.greetingStyle !== "icebreaker" && !defaultOn) return "";
+  return ctx.icebreakerText?.replace(/\s+/g, " ").trim() || AI_OPENER_JOKE;
+}
 
 function acceptsShortPkvInvitation(text: string): boolean {
   return /^(?:ja(?:[, ]+(?:gerne?|klar|das klingt interessant|das können wir gerne? machen))?|(?:sehr )?gerne?|das klingt interessant|das können wir gerne? machen)[.!]*$/i.test(text.trim());
@@ -426,13 +435,17 @@ export function buildMissingOpeningTopicInstruction(missingTopic: string): strin
 export function buildDecisionMakerTopicQuestion(ctx: DecisionMakerTopicContext): string {
   const topicLabel = ctx.policyTopic || ctx.topic;
   if (isShortPkvTopic(topicLabel)) {
-    return `${buildOwnerNominative(ctx)} hat mich gebeten, Ihnen einen kurzen Gesprächstermin anzubieten. ${AI_OPENER_JOKE} ${SHORT_PKV_REASON} ${SHORT_PKV_INTEREST_QUESTION}`;
+    const joke = resolveIcebreaker(ctx, true);
+    return `${buildOwnerNominative(ctx)} hat mich gebeten, Ihnen einen kurzen Gesprächstermin anzubieten. ${joke ? `${joke} ` : ""}${SHORT_PKV_REASON} ${SHORT_PKV_INTEREST_QUESTION}`;
   }
   const topic = buildGatekeeperTopic(topicLabel, ctx.callObjective, ctx.receptionTopicReason);
   const isPkv = /privat.*krankenversicherung|\bpkv\b/i.test(topicLabel || "");
-  const reason = !ctx.isCallback && isPkv
-    ? `${AI_OPENER_JOKE} Es geht um steigende Gesundheitskosten und darum, wie sie im Alter planbar bleiben.`
-    : topic.sentence || (topic.inline ? `Ich rufe ${topic.inline} an.` : "Ich rufe mit einem kurzen Anliegen an.");
+  const joke = ctx.isCallback ? "" : resolveIcebreaker(ctx, isPkv);
+  const genericReason = topic.sentence || (topic.inline ? `Ich rufe ${topic.inline} an.` : "Ich rufe mit einem kurzen Anliegen an.");
+  const baseReason = !ctx.isCallback && isPkv
+    ? "Es geht um steigende Gesundheitskosten und darum, wie sie im Alter planbar bleiben."
+    : genericReason;
+  const reason = joke ? `${joke} ${baseReason}` : baseReason;
   return `${reason} ${DECISION_MAKER_TIME_QUESTION}`;
 }
 
@@ -443,10 +456,18 @@ export function buildDecisionMakerOpening(
   return identityAlreadySpoken ? buildDecisionMakerTopicQuestion(ctx) : buildDecisionMakerIntro(ctx);
 }
 
+function buildHumorRule(ctx: GreetingSettings): string {
+  if (ctx.greetingStyle === "plain") return "Verzichte auf Witze und Eisbrecher; beginne direkt sachlich.";
+  if (ctx.greetingStyle === "icebreaker" && !ctx.isCallback) {
+    return `Beginne den Gesprächsanlass mit genau diesem Eisbrecher-Satz: "${resolveIcebreaker(ctx, true)}" Danach folgt der Anlass.`;
+  }
+  return "Eine kurze, harmlose, zum Thema passende humorvolle Bemerkung ist nur bei erkennbar lockerer Stimmung willkommen; kein erzwungener Witz, besonders nicht bei Skepsis, Stress oder Ablehnung.";
+}
+
 export function buildDecisionMakerIntroInstructions(ctx: CallContext, identityAlreadySpoken = false): string {
   const topicRule = usesNeutralHealthCostsWording(ctx.policyTopic || ctx.topic)
     ? `Nenne genau diesen Gesprächsanlass und diese Einstiegsfrage: "${buildDecisionMakerTopicQuestion(ctx)}" Warte auf die Antwort.`
-    : `Nenne ausschließlich den tatsächlichen Gesprächsanlass mit der Themenbezeichnung aus dem AUFTRAG FÜR GLORIA in einem kurzen Satz, nicht den internen Kampagnennamen. Schließe mit genau dieser Frage: '${DECISION_MAKER_TIME_QUESTION}' Warte auf die Antwort. Kein Pitch, keine Fachfragen und keine Terminfrage. Eine kurze, harmlose, zum Thema passende humorvolle Bemerkung ist nur bei erkennbar lockerer Stimmung willkommen; kein erzwungener Witz, besonders nicht bei Skepsis, Stress oder Ablehnung. Bei einem vereinbarten Rückruf berücksichtige den bisherigen Gesprächsstand.`;
+    : `Nenne ausschließlich den tatsächlichen Gesprächsanlass mit der Themenbezeichnung aus dem AUFTRAG FÜR GLORIA in einem kurzen Satz, nicht den internen Kampagnennamen. Schließe mit genau dieser Frage: '${DECISION_MAKER_TIME_QUESTION}' Warte auf die Antwort. Kein Pitch, keine Fachfragen und keine Terminfrage. ${buildHumorRule(ctx)} Bei einem vereinbarten Rückruf berücksichtige den bisherigen Gesprächsstand.`;
   if (identityAlreadySpoken) {
     return `Du hast dich soeben bereits mit diesem Satz vorgestellt: "${buildDecisionMakerIdentity(ctx)}"
 Wiederhole die Begrüßung und die Vorstellung nicht. ${topicRule}`;
@@ -2990,6 +3011,9 @@ export async function handleOpenAiRealtimeTelnyxStream(
         ctx.voiceProfile = createVoiceProfile(ctx.policyTopic);
         ctx.callObjective = policy.callObjective?.trim();
         ctx.receptionTopicReason = policy.receptionTopicReason?.trim() || undefined;
+        ctx.greetingStyle = policy.greetingStyle;
+        ctx.icebreakerText = policy.icebreakerText?.trim() || undefined;
+        ctx.speakingStyle = policy.speakingStyle;
         ctx.topicPolicyPrompt = topicPolicyToSystemPrompt(policy);
         if (preparationState.stage === "inactive" && !ctx.confirmedSlotPhrase) {
           preparationState = createPreparationStateForCall(ctx.topicKind === "pkv" ? "pkv" : "other", policy.topic, policy);
