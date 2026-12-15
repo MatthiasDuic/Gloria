@@ -36,7 +36,7 @@ const QUEUE_PATTERNS: RegExp[] = [
   /ihr\s+anruf\s+wird\s+(?:weitergeleitet|verbunden|entgegengenommen)/i,
   /bleiben\s+sie\s+(?:bitte\s+)?(?:in\s+der\s+leitung|am\s+apparat)/i,
   /bitte\s+warten\s+sie/i,
-  /einen\s+moment(?:\s+bitte)?/i,
+  /(?<!\bhab\w*\s)einen\s+moment(?!\s+zeit)(?:\s+bitte)?/i,
   /einen\s+augenblick(?:\s+bitte)?/i,
   /warteschleife/i,
   /(?:alle|unsere)\s+(?:mitarbeiter|leitungen|gespr[äa]che)[\s\S]{0,70}(?:besetzt|im\s+gespr[äa]ch)/i,
@@ -78,7 +78,7 @@ export function hasInteractiveReceptionQuestion(text: string): boolean {
 }
 
 export function hasTransferWaitInstruction(text: string): boolean {
-  return hasExplicitQueueInstruction(text) || /\beinen\s+(?:moment|augenblick)\b/i.test(text);
+  return hasExplicitQueueInstruction(text) || /(?<!\bhab\w*\s)\beinen\s+(?:moment(?!\s+zeit)|augenblick)\b/i.test(text);
 }
 
 export function isHumanContactAfterQueue(text: string): boolean {
