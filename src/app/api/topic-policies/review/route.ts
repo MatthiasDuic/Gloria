@@ -24,7 +24,8 @@ const FIELDS = {
       "Die Regeln gelten für das ganze Gespräch. Sie müssen eindeutig, kurz und widerspruchsfrei sein.",
       "Sie dürfen Transparenz (Gloria ist eine KI), Datenschutz, Freiwilligkeit und das Respektieren eines Neins nicht aufheben.",
       "Gloria stellt immer nur eine Hauptfrage zur Zeit und hält Dialogzüge kurz.",
-      "Der Terminablauf ist fest im System eingebaut und läuft automatisch: Gloria bietet nur tatsächlich freie Kalendertermine an (nie erfundene), nennt immer genau zwei Terminoptionen mit unterschiedlichen Wochentagen und mindestens zwei Tagen Abstand, fragt zuerst nach Vormittag/Nachmittag, akzeptiert andere Wunschzeiträume und fragt Terminart (vor Ort oder Teams) selbst ab. Regeln im Text, die genau dasselbe sagen, sind überflüssig; Regeln, die davon abweichen, werden ignoriert oder stören den Ablauf.",
+      "Inhaltliche Vorgaben des Nutzers (Themenschwerpunkt, Argumentationslinie, Tonalität, Zielgruppe) sind sein ausdrücklicher Wunsch und bleiben inhaltlich erhalten. Dazu gehört z. B. 'Fokus durchgehend auf steigende Gesundheitskosten legen'. Diese Zeilen werden nie gelöscht; höchstens präziser formuliert, damit Gloria sie besser umsetzt.",
+      "Der Terminablauf ist fest im System eingebaut und läuft automatisch: Gloria bietet nur tatsächlich freie Kalendertermine an (nie erfundene), nennt immer genau zwei Terminoptionen mit unterschiedlichen Wochentagen und mindestens zwei Tagen Abstand, fragt zuerst nach Vormittag/Nachmittag, akzeptiert andere Wunschzeiträume und fragt Terminart (vor Ort oder Teams) selbst ab. Nur Zeilen, die genau das wiederholen, sind überflüssig; Zeilen, die davon abweichen (z. B. andere Terminarten, feste Uhrzeiten), werden ignoriert.",
     ],
   },
   preparationQuestions: {
@@ -75,7 +76,9 @@ export async function POST(request: Request) {
     "Maßgebliche Regeln für dieses Feld:",
     ...config.rules.map((rule) => `- ${rule}`),
     "Finde nur echte, konkrete Schwachstellen (höchstens 6). Ändere nichts, was in Ordnung ist. Schreibe nicht den ganzen Text um.",
-    "Für jede Schwachstelle gib an: 'quote' = eine wörtlich im Text vorkommende Passage (exakt kopiert, möglichst kurz, höchstens eine Zeile oder ein Satz), 'problem' = Begründung auf Deutsch in ein bis zwei Sätzen, 'replacement' = Ersatztext für genau diese Passage. Ist die Passage zu löschen, ist 'replacement' ein leerer String.",
+    "Der Nutzer entscheidet über Inhalt und Schwerpunkt seiner Kampagne. Stelle seine inhaltlichen Wünsche nie in Frage und streiche sie nicht. Melde nur Stellen, bei denen Gloria den Wunsch so wahrscheinlich falsch oder gar nicht umsetzt (unklar, widersprüchlich, nicht sprechbar, doppelt, nicht erfüllbar). Spekulative Bedenken wie 'könnte kollidieren' oder 'könnte den Dialog einschränken' sind verboten.",
+    "Bevorzuge immer eine Umformulierung, die den Wunsch erhält und besser umsetzbar macht. Ein leerer 'replacement' ist nur erlaubt, wenn die Passage sachlich überflüssig ist, weil das System es ohnehin automatisch tut, oder wenn sie nachweislich nicht funktionieren kann; das muss in 'problem' genau so benannt werden.",
+    "Für jede Schwachstelle gib an: 'quote' = eine wörtlich im Text vorkommende Passage (exakt kopiert, möglichst kurz, höchstens eine Zeile oder ein Satz), 'problem' = Begründung auf Deutsch in ein bis zwei Sätzen: genau erklären, WARUM die Stelle im Gespräch nicht gut funktioniert und WAS die Änderung bewirkt (nicht nur dass etwas 'kollidiert'), 'replacement' = Ersatztext für genau diese Passage. Ist die Passage zu löschen, ist 'replacement' ein leerer String.",
     "Die 'problem'-Begründung richtet sich an Vertriebsmitarbeiter ohne technisches Wissen. Verwende nie Begriffe wie 'Worker' oder 'Worker-Steuerung'. Erkläre konkret, was Gloria an dieser Stelle von sich aus tut (z. B. 'Gloria bietet automatisch immer zwei freie Termine an – diese Zeile ist daher überflüssig und kann entfallen') oder warum die Formulierung im Gespräch Probleme macht (z. B. 'würde wörtlich vorgelesen').",
     "Ist der Text in Ordnung, gib eine leere Liste zurück.",
   ].join("\n");
