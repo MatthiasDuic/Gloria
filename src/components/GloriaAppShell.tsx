@@ -66,10 +66,7 @@ export default function GloriaAppShell({
           </div>
         </div>
         <nav className="sidebar-nav" aria-label="Hauptnavigation">
-          {navigationGroups.map((group) => ({
-            ...group,
-            items: group.items.filter((item) => item.view !== "tickets" || user?.role === "master"),
-          })).map((group) => (
+          {navigationGroups.map((group) => (
             <div className="sidebar-nav-group" key={group.label}>
               <span className="sidebar-nav-label">{group.label}</span>
               {group.items.map((item) => (

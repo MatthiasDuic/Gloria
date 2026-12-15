@@ -2156,8 +2156,8 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    if (activeView === "tickets" && currentUser?.role === "master") void loadTickets();
-  }, [activeView, currentUser?.role, loadTickets]);
+    if (activeView === "tickets" && currentUser) void loadTickets();
+  }, [activeView, currentUser, loadTickets]);
 
   async function updateTicket(id: string, patch: { status?: ReportTicket["status"]; masterNote?: string }) {
     const response = await fetch("/api/tickets", {
@@ -3503,9 +3503,9 @@ export default function HomePage() {
         </div>
       ) : null}
 
-      {activeView === "tickets" && currentUser?.role === "master" ? (
+      {activeView === "tickets" && currentUser ? (
       <section className="workspace-page top-section">
-        <div className="workspace-intro"><h2>Tickets</h2><p>Von Nutzern gemeldete Gesprächsreports.</p></div>
+        <div className="workspace-intro"><h2>Tickets</h2><p>{currentUser.role === "master" ? "Von Nutzern gemeldete Gesprächsreports." : "Ihre gemeldeten Gesprächsreports und deren Bearbeitungsstatus."}</p></div>
         {ticketsError ? <p>{ticketsError}</p> : null}
         {tickets.length === 0 && !ticketsError ? <p>Keine Tickets vorhanden.</p> : null}
         {tickets.map((ticket) => (
@@ -3519,8 +3519,9 @@ export default function HomePage() {
                 <p>Ansprechpartner: {ticket.report.contactName || "-"} · Ergebnis: {ticket.report.outcome} · Call SID: {ticket.callSid || "-"}</p>
                 <p style={{ whiteSpace: "pre-wrap" }}>{ticket.report.summary}</p>
                 <pre style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify(ticket.report, null, 2)}</pre>
-                {ticket.callSid ? <a href={`/api/reports/transcript?callSid=${encodeURIComponent(ticket.callSid)}`} target="_blank" rel="noreferrer">Transkript öffnen</a> : null}
+                {ticket.callSid && currentUser.role === "master" ? <a href={`/api/reports/transcript?callSid=${encodeURIComponent(ticket.callSid)}`} target="_blank" rel="noreferrer">Transkript öffnen</a> : null}
               </details>
+              {currentUser.role === "master" ? (<>
               <label>Status
                 <select value={ticket.status} onChange={(event) => void updateTicket(ticket.id, { status: event.target.value as ReportTicket["status"] })}>
                   <option value="offen">offen</option>
@@ -3532,6 +3533,10 @@ export default function HomePage() {
                 <textarea rows={2} defaultValue={ticket.masterNote} onBlur={(event) => { if (event.target.value !== ticket.masterNote) void updateTicket(ticket.id, { masterNote: event.target.value }); }} />
               </label>
               <button type="button" className="btn danger" onClick={() => void removeTicket(ticket.id)}>Ticket löschen</button>
+              </>) : (<>
+                <p><strong>Status:</strong> {ticket.status}</p>
+                {ticket.masterNote ? <p style={{ whiteSpace: "pre-wrap" }}><strong>Rückmeldung:</strong> {ticket.masterNote}</p> : null}
+              </>)}
             </div>
           </section>
         ))}

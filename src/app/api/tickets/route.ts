@@ -56,9 +56,9 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
   const sessionUser = getSessionUserFromRequest(request);
   if (!sessionUser) return NextResponse.json({ error: "Nicht angemeldet." }, { status: 401 });
-  if (sessionUser.role !== "master") return NextResponse.json({ error: "Nur für den Master." }, { status: 403 });
   try {
-    return NextResponse.json({ tickets: await listReportTickets() });
+    const own = sessionUser.role === "master" ? undefined : sessionUser.id;
+    return NextResponse.json({ tickets: await listReportTickets(own) });
   } catch (error) {
     return errorResponse(error);
   }

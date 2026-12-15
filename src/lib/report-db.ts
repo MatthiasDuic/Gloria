@@ -1132,11 +1132,14 @@ export async function createReportTicket(input: {
   return mapTicketRow(result.rows[0]);
 }
 
-export async function listReportTickets(): Promise<ReportTicket[]> {
+export async function listReportTickets(reporterUserId?: string): Promise<ReportTicket[]> {
   requireTicketDatabase();
   await ensureSchema();
   const result = await getPool().query(
-    `SELECT * FROM gloria_report_tickets ORDER BY (status = 'erledigt') ASC, created_at DESC LIMIT 500`,
+    `SELECT * FROM gloria_report_tickets
+      WHERE ($1::text IS NULL OR reporter_user_id = $1)
+      ORDER BY (status = 'erledigt') ASC, created_at DESC LIMIT 500`,
+    [reporterUserId ?? null],
   );
   return result.rows.map(mapTicketRow);
 }
