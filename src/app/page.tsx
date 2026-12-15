@@ -361,6 +361,8 @@ function pickText(value: string | undefined, fallback?: string) {
   return fallback ?? "";
 }
 
+const DEFAULT_ICEBREAKER = "Als KI verspreche ich: Heute keine Weltherrschaft.";
+
 const SUGGESTED_OBJECTIVE = (topic: string) =>
   `Thema: ${topic}\nZiel: Finde in einem kurzen Gespräch heraus, ob ein Beratungstermin zu diesem Thema sinnvoll ist.\nVorgehen: Nenne den Anlass in einem Satz, stelle eine passende Frage zur Situation der Person, erkläre den Nutzen kurz und vereinbare bei echtem Interesse einen Termin. Bei Ablehnung respektvoll beenden.`;
 
@@ -1186,8 +1188,9 @@ export default function HomePage() {
     () => playbookTopicOptions.filter((topic) =>
       !ownPlaybookTopics.includes(topic)
       && (currentUser?.role === "master"
-        || currentUserAllowedTopics.length === 0
-        || currentUserAllowedTopics.includes(topic)),
+        || (isSharedCampaignTopic(topic)
+          ? currentUserAllowedTopics.includes(topic)
+          : currentUserAllowedTopics.length === 0 || currentUserAllowedTopics.includes(topic))),
     ),
     [currentUser?.role, currentUserAllowedTopics, ownPlaybookTopics, playbookTopicOptions],
   );
@@ -1965,8 +1968,8 @@ export default function HomePage() {
       id: draft.id,
       topic: draft.topic,
       callObjective: draft.callObjective || "",
-      greetingStyle: draft.greetingStyle ?? "",
-      icebreakerText: draft.icebreakerText || "",
+      greetingStyle: draft.greetingStyle === "plain" ? "plain" : "icebreaker",
+      icebreakerText: draft.icebreakerText?.trim() || DEFAULT_ICEBREAKER,
       speakingStyle: draft.speakingStyle ?? "",
       topicSummary: draft.topicSummary || "",
       behavior: draft.behavior || "",
@@ -2022,6 +2025,29 @@ export default function HomePage() {
     }
 
     return payload;
+  }
+
+  async function generateIcebreaker(topic: Topic) {
+    const draft = draftScripts[topic];
+    setBusy(true);
+    try {
+      const response = await fetch("/api/topic-policies/icebreaker", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic, current: draft?.icebreakerText ?? DEFAULT_ICEBREAKER }),
+      });
+      const payload = (await response.json()) as { icebreaker?: string; error?: string };
+      if (!response.ok || !payload.icebreaker) {
+        throw new Error(payload.error || "Eisbrecher konnte nicht erstellt werden.");
+      }
+      const icebreaker = payload.icebreaker;
+      setDraftScripts((current) => ({ ...current, [topic]: { ...current[topic], icebreakerText: icebreaker } }));
+      setNotice("Neuer Eisbrecher eingefügt. Zum Übernehmen die Kampagne speichern.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Eisbrecher konnte nicht erstellt werden.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function saveScript(topic: Topic) {
@@ -2124,9 +2150,9 @@ export default function HomePage() {
       new Set(
         (currentUserAllowedTopics.length
           ? currentUserAllowedTopics
-          : [...TOPICS, ...Object.keys(draftScripts)])
+          : [...(currentUser?.role === "master" ? TOPICS : []), ...Object.keys(draftScripts)])
           .map((topic) => topic.trim())
-          .filter(Boolean),
+          .filter((topic) => Boolean(topic) && (currentUser?.role === "master" || !isSharedCampaignTopic(topic) || currentUserAllowedTopics.includes(topic))),
       ),
     );
 
@@ -3741,33 +3767,36 @@ export default function HomePage() {
                         <label className="full-row">
                           Begrüßung beim Entscheider
                           <select
-                            value={activeDraft.greetingStyle ?? ""}
+                            value={activeDraft.greetingStyle === "plain" ? "plain" : "icebreaker"}
                             disabled={sharedCampaignReadOnly}
                             onChange={(event) => setDraftScripts((current) => ({
                               ...current,
-                              [detailTopic]: { ...current[detailTopic], greetingStyle: (event.target.value || undefined) as TopicPolicyConfig["greetingStyle"] },
+                              [detailTopic]: { ...current[detailTopic], greetingStyle: event.target.value as TopicPolicyConfig["greetingStyle"] },
                             }))}
                           >
-                            <option value="">Standard (je nach Thema)</option>
                             <option value="icebreaker">Mit Eisbrecher</option>
                             <option value="plain">Ohne Eisbrecher</option>
                           </select>
                           <span className="subtle">Gilt nur für das erste Gespräch mit dem Entscheider, nicht am Empfang und nicht bei Rückrufen.</span>
                         </label>
-                        {activeDraft.greetingStyle === "icebreaker" ? (
+                        {activeDraft.greetingStyle !== "plain" ? (
                           <label className="full-row">
-                            Eigener Eisbrecher (optional)
+                            Eisbrecher-Satz
                             <input
-                              value={activeDraft.icebreakerText ?? ""}
+                              value={activeDraft.icebreakerText ?? DEFAULT_ICEBREAKER}
                               readOnly={sharedCampaignReadOnly}
                               maxLength={300}
-                              placeholder="Als KI verspreche ich: Heute keine Weltherrschaft."
                               onChange={(event) => setDraftScripts((current) => ({
                                 ...current,
                                 [detailTopic]: { ...current[detailTopic], icebreakerText: event.target.value },
                               }))}
                             />
-                            <span className="subtle">Ein kurzer, harmloser Satz. Leer lassen für den Standard-Eisbrecher.</span>
+                            {!sharedCampaignReadOnly ? (
+                              <button type="button" className="btn ghost" disabled={busy} onClick={() => void generateIcebreaker(detailTopic)}>
+                                Neuen Eisbrecher von Gloria generieren
+                              </button>
+                            ) : null}
+                            <span className="subtle">Ein kurzer, harmloser Satz. Du kannst ihn selbst ändern oder von Gloria einen neuen Vorschlag erstellen lassen.</span>
                           </label>
                         ) : null}
                         <label className="full-row">

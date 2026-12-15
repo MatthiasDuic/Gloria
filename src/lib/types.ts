@@ -14,6 +14,16 @@ export function isSharedCampaignTopic(topic: string): boolean {
   return TOPICS.some((entry) => entry.toLocaleLowerCase() === topic.trim().toLocaleLowerCase());
 }
 
+/** Gemeinsame Themen (PKV/bKV) sind für Nicht-Master nur sichtbar, wenn sie ausdrücklich freigegeben wurden. */
+export function mayUseSharedCampaignTopic(
+  user: { role: string; allowedPlaybookTopics?: string[] },
+  topic: string,
+): boolean {
+  if (user.role === "master") return true;
+  const wanted = topic.trim().toLocaleLowerCase();
+  return (user.allowedPlaybookTopics || []).some((entry) => entry.trim().toLocaleLowerCase() === wanted);
+}
+
 export function resolveCampaignPolicies<T extends { topic: string }>(shared: T[], personal: T[]): T[] {
   return [...shared.filter((policy) => isSharedCampaignTopic(policy.topic)),
     ...personal.filter((policy) => !isSharedCampaignTopic(policy.topic))];

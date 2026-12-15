@@ -388,9 +388,8 @@ const AI_OPENER_JOKE = "Als KI verspreche ich: Heute keine Weltherrschaft.";
 type GreetingSettings = Partial<Pick<CallContext, "greetingStyle" | "icebreakerText" | "isCallback">>;
 
 /** Eisbrecher-Satz laut Kampagne; ohne Einstellung bleibt der bisherige Standard (nur PKV-Kampagnen). */
-function resolveIcebreaker(ctx: GreetingSettings, defaultOn: boolean): string {
+function resolveIcebreaker(ctx: GreetingSettings): string {
   if (ctx.greetingStyle === "plain") return "";
-  if (ctx.greetingStyle !== "icebreaker" && !defaultOn) return "";
   return ctx.icebreakerText?.replace(/\s+/g, " ").trim() || AI_OPENER_JOKE;
 }
 
@@ -435,12 +434,12 @@ export function buildMissingOpeningTopicInstruction(missingTopic: string): strin
 export function buildDecisionMakerTopicQuestion(ctx: DecisionMakerTopicContext): string {
   const topicLabel = ctx.policyTopic || ctx.topic;
   if (isShortPkvTopic(topicLabel)) {
-    const joke = resolveIcebreaker(ctx, true);
+    const joke = resolveIcebreaker(ctx);
     return `${buildOwnerNominative(ctx)} hat mich gebeten, Ihnen einen kurzen Gesprächstermin anzubieten. ${joke ? `${joke} ` : ""}${SHORT_PKV_REASON} ${SHORT_PKV_INTEREST_QUESTION}`;
   }
   const topic = buildGatekeeperTopic(topicLabel, ctx.callObjective, ctx.receptionTopicReason);
   const isPkv = /privat.*krankenversicherung|\bpkv\b/i.test(topicLabel || "");
-  const joke = ctx.isCallback ? "" : resolveIcebreaker(ctx, isPkv);
+  const joke = ctx.isCallback ? "" : resolveIcebreaker(ctx);
   const genericReason = topic.sentence || (topic.inline ? `Ich rufe ${topic.inline} an.` : "Ich rufe mit einem kurzen Anliegen an.");
   const baseReason = !ctx.isCallback && isPkv
     ? "Es geht um steigende Gesundheitskosten und darum, wie sie im Alter planbar bleiben."
@@ -458,10 +457,8 @@ export function buildDecisionMakerOpening(
 
 function buildHumorRule(ctx: GreetingSettings): string {
   if (ctx.greetingStyle === "plain") return "Verzichte auf Witze und Eisbrecher; beginne direkt sachlich.";
-  if (ctx.greetingStyle === "icebreaker" && !ctx.isCallback) {
-    return `Beginne den Gesprächsanlass mit genau diesem Eisbrecher-Satz: "${resolveIcebreaker(ctx, true)}" Danach folgt der Anlass.`;
-  }
-  return "Eine kurze, harmlose, zum Thema passende humorvolle Bemerkung ist nur bei erkennbar lockerer Stimmung willkommen; kein erzwungener Witz, besonders nicht bei Skepsis, Stress oder Ablehnung.";
+  if (ctx.isCallback) return "Verzichte bei diesem Rückruf auf einen Witz; beginne direkt sachlich.";
+  return `Beginne den Gesprächsanlass mit genau diesem Eisbrecher-Satz: "${resolveIcebreaker(ctx)}" Danach folgt der Anlass.`;
 }
 
 export function buildDecisionMakerIntroInstructions(ctx: CallContext, identityAlreadySpoken = false): string {

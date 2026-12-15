@@ -1,6 +1,6 @@
 import { Pool } from "pg";
 import { attachDatabasePool } from "@vercel/functions";
-import { isSharedCampaignTopic, TOPICS } from "./types";
+import { isSharedCampaignTopic, mayUseSharedCampaignTopic, TOPICS } from "./types";
 import type { CallReport, ConversationEvent, CrmSavedView, CrmUiPreferences, Lead, LeadActivity, LeadNote, LeadTask, ReportOutcome, ScriptConfig, Topic } from "./types";
 import type { CalendarEvent, LeadEmailActivity } from "./types";
 import { hashPassword, verifyPassword, type UserRole } from "./session";
@@ -3449,7 +3449,7 @@ export async function canUserAccessTopic(userId: string, topic: string): Promise
   if (!user) {
     return false;
   }
-  if (isSharedCampaignTopic(topic)) return true;
+  if (isSharedCampaignTopic(topic)) return mayUseSharedCampaignTopic(user, topic);
 
   const allowList = user.allowedPlaybookTopics || [];
   if (allowList.length === 0) {

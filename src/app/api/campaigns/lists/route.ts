@@ -20,7 +20,7 @@ import {
   updateLeadDetails,
 } from "@/lib/storage";
 import type { Lead } from "@/lib/types";
-import { TOPICS } from "@/lib/types";
+import { mayUseSharedCampaignTopic, TOPICS } from "@/lib/types";
 import { isTelnyxConfigured } from "@/lib/telnyx";
 import { getSessionUserFromRequest } from "@/lib/request-auth";
 import { acquireCampaignCallLock, releaseCampaignCallLockByToken } from "@/lib/report-db";
@@ -346,7 +346,7 @@ export async function POST(request: Request) {
       if (selectedTopic) {
         const dashboard = await getDashboardData({ userId: sessionUser.id, role: sessionUser.role });
         const allowedTopics = new Set([
-          ...TOPICS,
+          ...TOPICS.filter((topic) => mayUseSharedCampaignTopic(sessionUser, topic)),
           ...dashboard.topicPolicies.map((policy) => policy.topic),
         ]);
         if (!allowedTopics.has(selectedTopic)) {

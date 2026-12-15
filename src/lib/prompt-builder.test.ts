@@ -41,3 +41,10 @@ test("preserves assignments up to 5000 characters and rejects longer assignments
   assert.equal(TopicPolicyPayloadSchema.safeParse({ topic: "Test", callObjective: `${callObjective}x` }).success, false);
   assert.equal(TOPIC_POLICY_JSON_SCHEMA_V1.properties.callObjective.maxLength, 5000);
 });
+
+import { mayUseSharedCampaignTopic as _mayUse } from "./types";
+test("shared campaign topics need an explicit release for non-masters", () => {
+  assert.equal(_mayUse({ role: "master" }, "private Krankenversicherung"), true);
+  assert.equal(_mayUse({ role: "user", allowedPlaybookTopics: [] }, "private Krankenversicherung"), false);
+  assert.equal(_mayUse({ role: "user", allowedPlaybookTopics: ["private Krankenversicherung"] }, "private Krankenversicherung"), true);
+});
