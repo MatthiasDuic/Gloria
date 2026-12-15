@@ -133,6 +133,22 @@ test("treats a qualified or reluctant yes as declined preparation consent", () =
   }
 });
 
+test("explains why a preparation question is asked and skips a refused size or weight", () => {
+  const consented = advancePreparation(beginPreparation(createPreparationState(policy), "Montag um zehn Uhr", []).state, "Ja", []);
+  let transition = consented;
+  while (transition.state.currentQuestionIndex !== 3) {
+    transition = advancePreparation(transition.state, transition.state.currentQuestionIndex === 2 ? "2. Mai 1987" : "gesetzlich bei der AOK", []);
+  }
+  const reason = advancePreparation(transition.state, "Wofür brauchen Sie meine Größe?", []);
+  assert.match(reason.speechText || "", /freiwillig/);
+  assert.match(reason.speechText || "", /Wie groß sind Sie\?/);
+  assert.equal(reason.state.questionRetryCount ?? 0, 0);
+  const answered = advancePreparation(reason.state, "Ein Meter neunundachtzig.", []);
+  const refused = advancePreparation(answered.state, "Nein.", []);
+  assert.equal(refused.state.currentQuestionIndex, 5);
+  assert.match(refused.speechText || "", /Behandlung/);
+});
+
 test("caps unclear consent retries and exits the preparation questions", () => {
   let transition = beginPreparation(createPreparationState(policy), "Montag um zehn Uhr", []);
   transition = advancePreparation(transition.state, "Vielleicht.", []);

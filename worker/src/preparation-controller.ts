@@ -195,6 +195,10 @@ function isQuestionAlreadyAnswered(question: string, turns: ConversationTurn[]):
   return false;
 }
 
+function isPreparationReasonRequest(text: string): boolean {
+  return /^(?:ist das wichtig|wofür|wozu|warum|wieso|weshalb|wieso brauchen|brauchen sie das)\b/i.test(text.trim());
+}
+
 function nextUnansweredQuestion(
   state: PreparationState,
   turns: ConversationTurn[],
@@ -349,7 +353,19 @@ export function advancePreparation(
   }
 
   if (state.stage === "asking") {
-    if (/^(?:lieber nicht|keine zeit|nicht jetzt|möchte ich nicht(?:s)? beantworten|das möchte ich nicht|will ich nicht|überspringen|ueberspringen|weiter|keine angabe)\b/i.test(userText.trim())) {
+    const askedQuestion = state.questions[state.currentQuestionIndex ?? -1];
+    const declinesOptionalValue = Boolean(askedQuestion)
+      && /groß|gross|groess|gewicht|wieg/i.test(askedQuestion)
+      && /^(?:nein|nö|nee|ne)\b[.!?\s]*$/i.test(userText.trim());
+    if (askedQuestion && !state.followUpQuestion && isPreparationReasonRequest(userText)) {
+      const reason = `Das dient nur der Vorbereitung des Beratungstermins und ist freiwillig. ${askedQuestion}`;
+      return {
+        state,
+        instruction: `Beantworte die Rückfrage kurz und ehrlich. Sage exakt: '${reason}'`,
+        speechText: reason,
+      };
+    }
+    if (declinesOptionalValue || /^(?:lieber nicht|keine zeit|nicht jetzt|möchte ich nicht(?:s)? beantworten|das möchte ich nicht|will ich nicht|überspringen|ueberspringen|weiter|keine angabe)\b/i.test(userText.trim())) {
       const next = nextUnansweredQuestion(state, turns, (state.currentQuestionIndex ?? -1) + 1);
       if (next) {
         return {
