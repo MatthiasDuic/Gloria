@@ -3,7 +3,7 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
 
-export type GloriaAppView = "overview" | "calls" | "crm" | "calendar" | "settings" | "compliance";
+export type GloriaAppView = "overview" | "calls" | "crm" | "calendar" | "settings" | "compliance" | "tickets";
 
 type Props = {
   activeView: GloriaAppView;
@@ -40,6 +40,7 @@ const navigationGroups: Array<{
     items: [
       { view: "settings", label: "Einstellungen", icon: "⚙" },
       { view: "compliance", label: "Compliance & Ablauf", icon: "§" },
+      { view: "tickets", label: "Tickets", icon: "✉" },
     ],
   },
 ];
@@ -65,7 +66,10 @@ export default function GloriaAppShell({
           </div>
         </div>
         <nav className="sidebar-nav" aria-label="Hauptnavigation">
-          {navigationGroups.map((group) => (
+          {navigationGroups.map((group) => ({
+            ...group,
+            items: group.items.filter((item) => item.view !== "tickets" || user?.role === "master"),
+          })).map((group) => (
             <div className="sidebar-nav-group" key={group.label}>
               <span className="sidebar-nav-label">{group.label}</span>
               {group.items.map((item) => (

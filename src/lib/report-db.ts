@@ -1055,9 +1055,112 @@ async function initializeSchema() {
       end_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ NOT NULL,
       PRIMARY KEY (user_id, call_sid)
     );
+    CREATE TABLE IF NOT EXISTS gloria_report_tickets (
+      id TEXT PRIMARY KEY,
+      reporter_user_id TEXT NOT NULL,
+      reporter_name TEXT NOT NULL DEFAULT '',
+      report_id TEXT NOT NULL,
+      call_sid TEXT,
+      note TEXT NOT NULL,
+      report JSONB NOT NULL,
+      status TEXT NOT NULL DEFAULT 'offen',
+      master_note TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS gloria_report_tickets_status_idx ON gloria_report_tickets (status, created_at DESC);
   `);
 
   schemaReady = true;
+}
+
+export type ReportTicketStatus = "offen" | "in Prüfung" | "erledigt";
+export const REPORT_TICKET_STATUSES: ReportTicketStatus[] = ["offen", "in Prüfung", "erledigt"];
+
+export type ReportTicket = {
+  id: string;
+  reporterUserId: string;
+  reporterName: string;
+  reportId: string;
+  callSid?: string;
+  note: string;
+  report: Record<string, unknown>;
+  status: ReportTicketStatus;
+  masterNote: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+function mapTicketRow(row: Record<string, unknown>): ReportTicket {
+  return {
+    id: String(row.id),
+    reporterUserId: String(row.reporter_user_id),
+    reporterName: String(row.reporter_name || ""),
+    reportId: String(row.report_id),
+    callSid: row.call_sid ? String(row.call_sid) : undefined,
+    note: String(row.note || ""),
+    report: (row.report || {}) as Record<string, unknown>,
+    status: REPORT_TICKET_STATUSES.includes(row.status as ReportTicketStatus) ? (row.status as ReportTicketStatus) : "offen",
+    masterNote: String(row.master_note || ""),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString(),
+  };
+}
+
+function requireTicketDatabase() {
+  if (!shouldUsePostgres()) {
+    throw new Error("Der Ticketbereich benötigt eine konfigurierte PostgreSQL-Datenbank.");
+  }
+}
+
+export async function createReportTicket(input: {
+  reporterUserId: string;
+  reporterName: string;
+  reportId: string;
+  callSid?: string;
+  note: string;
+  report: Record<string, unknown>;
+}): Promise<ReportTicket> {
+  requireTicketDatabase();
+  await ensureSchema();
+  const id = `ticket-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const result = await getPool().query(
+    `INSERT INTO gloria_report_tickets (id, reporter_user_id, reporter_name, report_id, call_sid, note, report)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) RETURNING *`,
+    [id, input.reporterUserId, input.reporterName, input.reportId, input.callSid || null, input.note, JSON.stringify(input.report)],
+  );
+  return mapTicketRow(result.rows[0]);
+}
+
+export async function listReportTickets(): Promise<ReportTicket[]> {
+  requireTicketDatabase();
+  await ensureSchema();
+  const result = await getPool().query(
+    `SELECT * FROM gloria_report_tickets ORDER BY (status = 'erledigt') ASC, created_at DESC LIMIT 500`,
+  );
+  return result.rows.map(mapTicketRow);
+}
+
+export async function updateReportTicket(
+  id: string,
+  patch: { status?: ReportTicketStatus; masterNote?: string },
+): Promise<ReportTicket | null> {
+  requireTicketDatabase();
+  await ensureSchema();
+  const result = await getPool().query(
+    `UPDATE gloria_report_tickets
+        SET status = COALESCE($2, status), master_note = COALESCE($3, master_note), updated_at = now()
+      WHERE id = $1 RETURNING *`,
+    [id, patch.status ?? null, patch.masterNote ?? null],
+  );
+  return result.rows[0] ? mapTicketRow(result.rows[0]) : null;
+}
+
+export async function deleteReportTicket(id: string): Promise<boolean> {
+  requireTicketDatabase();
+  await ensureSchema();
+  const result = await getPool().query(`DELETE FROM gloria_report_tickets WHERE id = $1`, [id]);
+  return (result.rowCount ?? 0) > 0;
 }
 
 async function ensureSchema(): Promise<void> {

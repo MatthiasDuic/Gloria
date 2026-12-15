@@ -363,14 +363,25 @@ function pickText(value: string | undefined, fallback?: string) {
 
 const DEFAULT_ICEBREAKER = "Als KI verspreche ich: Heute keine Weltherrschaft.";
 
-const SUGGESTED_OBJECTIVE = (topic: string) =>
-  `Thema: ${topic}\nZiel: Finde in einem kurzen Gespräch heraus, ob ein Beratungstermin zu diesem Thema sinnvoll ist.\nVorgehen: Nenne den Anlass in einem Satz, stelle eine passende Frage zur Situation der Person, erkläre den Nutzen kurz und vereinbare bei echtem Interesse einen Termin. Bei Ablehnung respektvoll beenden.`;
+type ReviewField = "callObjective" | "conversationGuardrails" | "preparationQuestions";
+type ReviewSuggestion = { quote: string; problem: string; replacement: string; status: "offen" | "übernommen" | "verworfen" };
+const REVIEW_FIELD_LABELS: Record<ReviewField, string> = {
+  callObjective: "Auftrag für Gloria",
+  conversationGuardrails: "Verbindliche Gesprächsregeln",
+  preparationQuestions: "Fragen nach bestätigtem Termin",
+};
 
-const SUGGESTED_GUARDRAILS =
-  "Kurze Dialogzüge, keine Monologe. Immer nur eine Hauptfrage zur Zeit. Keine erfundenen Fakten und keine Leistungszusagen. Ein Nein respektvoll akzeptieren.";
-
-const SUGGESTED_PREPARATION_QUESTIONS =
-  "Gibt es etwas, das wir für den Termin vorbereiten sollen?\nWelche Themen sind Ihnen im Gespräch besonders wichtig?";
+type ReportTicket = {
+  id: string;
+  reporterName: string;
+  reportId: string;
+  callSid?: string;
+  note: string;
+  report: DashboardData["reports"][number];
+  status: "offen" | "in Prüfung" | "erledigt";
+  masterNote: string;
+  createdAt: string;
+};
 
 const TOPIC_POLICY_EDITABLE_FIELDS: Array<keyof TopicPolicyConfig> = [
   "callObjective",
@@ -1051,6 +1062,12 @@ export default function HomePage() {
   const [newTopicInput, setNewTopicInput] = useState("");
   const [showNewTopicForm, setShowNewTopicForm] = useState(false);
   const [selectedReport, setSelectedReport] = useState<DashboardData["reports"][number] | null>(null);
+  const [review, setReview] = useState<{ topic: Topic; field: ReviewField; suggestions: ReviewSuggestion[] } | null>(null);
+  const [reviewLoading, setReviewLoading] = useState<ReviewField | null>(null);
+  const [reportTicketTarget, setReportTicketTarget] = useState<DashboardData["reports"][number] | null>(null);
+  const [ticketNote, setTicketNote] = useState("");
+  const [tickets, setTickets] = useState<ReportTicket[]>([]);
+  const [ticketsError, setTicketsError] = useState<string | null>(null);
   const [manualCallbackDraft, setManualCallbackDraft] = useState<{ entry: CrmCalendarEntry; at: string } | null>(null);
   const [selectedLeadForHistory, setSelectedLeadForHistory] = useState<DashboardData["leads"][number] | null>(null);
   const [transcriptEvents, setTranscriptEvents] = useState<Array<{
@@ -1143,10 +1160,11 @@ export default function HomePage() {
   useEffect(() => {
     const requestedView = new URLSearchParams(window.location.search).get("view");
     if (requestedView === "overview" || requestedView === "calls" || requestedView === "crm"
-      || requestedView === "calendar" || requestedView === "settings" || requestedView === "compliance") {
+      || requestedView === "calendar" || requestedView === "settings" || requestedView === "compliance" || requestedView === "tickets") {
       setActiveView(requestedView);
     }
   }, []);
+
 
   function navigateMainView(view: GloriaAppView) {
     setActiveView(view);
@@ -2027,6 +2045,143 @@ export default function HomePage() {
     return payload;
   }
 
+  async function runReview(field: ReviewField) {
+    const topic = detailTopic;
+    const draft = draftScripts[topic];
+    const text = (field === "preparationQuestions" ? draft?.preparationQuestions ?? draft?.pkvHealthQuestions : draft?.[field]) ?? "";
+    if (!text.trim()) {
+      setNotice("Bitte zuerst einen Text eingeben, den Gloria prüfen soll.");
+      return;
+    }
+    setReviewLoading(field);
+    try {
+      const response = await fetch("/api/topic-policies/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic, field, text }),
+      });
+      const payload = (await response.json()) as { suggestions?: Array<Omit<ReviewSuggestion, "status">>; error?: string };
+      if (!response.ok) throw new Error(payload.error || "Die Prüfung ist fehlgeschlagen.");
+      const suggestions = (payload.suggestions || []).map((entry) => ({ ...entry, status: "offen" as const }));
+      if (suggestions.length === 0) {
+        setNotice(`${REVIEW_FIELD_LABELS[field]}: Gloria sieht keinen Verbesserungsbedarf.`);
+      } else {
+        setReview({ topic, field, suggestions });
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Die Prüfung ist fehlgeschlagen.");
+    } finally {
+      setReviewLoading(null);
+    }
+  }
+
+  function decideSuggestion(index: number, accept: boolean) {
+    if (!review) return;
+    const suggestion = review.suggestions[index];
+    if (accept) {
+      const draft = draftScripts[review.topic];
+      const current = (review.field === "preparationQuestions" ? draft?.preparationQuestions ?? draft?.pkvHealthQuestions : draft?.[review.field]) ?? "";
+      if (!current.includes(suggestion.quote)) {
+        setNotice("Diese Stelle wurde im Text bereits geändert und kann nicht mehr ersetzt werden.");
+        return;
+      }
+      const next = current.replace(suggestion.quote, () => suggestion.replacement).replace(/\n{3,}/g, "\n\n").trim();
+      setDraftScripts((drafts) => ({ ...drafts, [review.topic]: { ...drafts[review.topic], [review.field]: next } }));
+    }
+    setReview({
+      ...review,
+      suggestions: review.suggestions.map((entry, i) => i === index ? { ...entry, status: accept ? "übernommen" : "verworfen" } : entry),
+    });
+  }
+
+  function renderReviewButton(field: ReviewField) {
+    if (sharedCampaignReadOnly) return null;
+    return (
+      <button type="button" className="btn ghost" disabled={busy || reviewLoading !== null} onClick={() => void runReview(field)}>
+        {reviewLoading === field ? "Gloria prüft …" : "Text prüfen & Verbesserungen vorschlagen"}
+      </button>
+    );
+  }
+
+  function renderHighlightedQuote(field: ReviewField, topic: Topic, quote: string) {
+    const draft = draftScripts[topic];
+    const text = (field === "preparationQuestions" ? draft?.preparationQuestions ?? draft?.pkvHealthQuestions : draft?.[field]) ?? "";
+    const index = text.indexOf(quote);
+    if (index < 0) return <mark>{quote}</mark>;
+    const lineStart = text.lastIndexOf("\n", index) + 1;
+    const lineEndRaw = text.indexOf("\n", index + quote.length);
+    const lineEnd = lineEndRaw < 0 ? text.length : lineEndRaw;
+    return (
+      <>
+        {text.slice(lineStart, index)}<mark>{quote}</mark>{text.slice(index + quote.length, lineEnd)}
+      </>
+    );
+  }
+
+  async function submitTicket() {
+    if (!reportTicketTarget) return;
+    if (ticketNote.trim().length < 5) {
+      setNotice("Bitte kurz schildern, was bei diesem Report nicht passt.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch("/api/tickets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reportId: reportTicketTarget.id, note: ticketNote }),
+      });
+      const payload = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(payload.error || "Meldung fehlgeschlagen.");
+      setNotice("Der Report wurde dem Master gemeldet. Vielen Dank!");
+      setReportTicketTarget(null);
+      setTicketNote("");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Meldung fehlgeschlagen.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const loadTickets = useCallback(async () => {
+    try {
+      const response = await fetch("/api/tickets", { cache: "no-store" });
+      const payload = (await response.json()) as { tickets?: ReportTicket[]; error?: string };
+      if (!response.ok) throw new Error(payload.error || "Tickets konnten nicht geladen werden.");
+      setTickets(payload.tickets || []);
+      setTicketsError(null);
+    } catch (error) {
+      setTicketsError(error instanceof Error ? error.message : "Tickets konnten nicht geladen werden.");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeView === "tickets" && currentUser?.role === "master") void loadTickets();
+  }, [activeView, currentUser?.role, loadTickets]);
+
+  async function updateTicket(id: string, patch: { status?: ReportTicket["status"]; masterNote?: string }) {
+    const response = await fetch("/api/tickets", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, ...patch }),
+    });
+    if (!response.ok) {
+      setNotice("Ticket konnte nicht aktualisiert werden.");
+      return;
+    }
+    await loadTickets();
+  }
+
+  async function removeTicket(id: string) {
+    if (!confirm("Ticket wirklich löschen?")) return;
+    const response = await fetch(`/api/tickets?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (!response.ok) {
+      setNotice("Ticket konnte nicht gelöscht werden.");
+      return;
+    }
+    await loadTickets();
+  }
+
   async function generateIcebreaker(topic: Topic) {
     const draft = draftScripts[topic];
     setBusy(true);
@@ -2749,6 +2904,7 @@ export default function HomePage() {
         calendar: "Kalender",
         settings: "Einstellungen",
         compliance: "Compliance & Ablauf",
+        tickets: "Tickets",
       }[activeView]}
       note={notice}
       loading={loading}
@@ -3294,6 +3450,7 @@ export default function HomePage() {
                 <p className="call-report-summary" title={summary}>{summary || "Keine Zusammenfassung verfügbar."}</p>
                 <div className="call-report-actions">
                   <button type="button" className="btn ghost" onClick={() => setSelectedReport(report)} aria-label={`Details für ${report.company} öffnen`}>Details</button>
+                  <button type="button" className="btn ghost" onClick={() => { setTicketNote(""); setReportTicketTarget(report); }} disabled={busy} title="Problem mit diesem Report melden">Melden</button>
                   <button type="button" className="btn danger" onClick={() => void deleteReport(report.id)} disabled={busy} title="Report löschen" aria-label={`Report für ${report.company} löschen`}>🗑</button>
                 </div>
               </li>;
@@ -3302,6 +3459,82 @@ export default function HomePage() {
           </div>
         </section>
 
+      </section>
+      ) : null}
+
+      {reportTicketTarget ? (
+        <div className="modal-overlay" role="dialog" aria-modal="true">
+          <div className="modal">
+            <button type="button" className="modal-close" onClick={() => setReportTicketTarget(null)} aria-label="Schließen">×</button>
+            <h3>Report melden</h3>
+            <p>{reportTicketTarget.company} · {reportTicketTarget.topic} · {formatDate(reportTicketTarget.conversationDate)}</p>
+            <label>Was passt bei diesem Report nicht?
+              <textarea rows={5} value={ticketNote} onChange={(event) => setTicketNote(event.target.value)} placeholder="Bitte kurz schildern, was schiefgelaufen ist." />
+            </label>
+            <div className="call-report-actions">
+              <button type="button" className="btn" disabled={busy} onClick={() => void submitTicket()}>Melden</button>
+              <button type="button" className="btn ghost" onClick={() => setReportTicketTarget(null)}>Abbrechen</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {review ? (
+        <div className="modal-overlay" role="dialog" aria-modal="true">
+          <div className="modal">
+            <button type="button" className="modal-close" onClick={() => setReview(null)} aria-label="Schließen">×</button>
+            <h3>Verbesserungsvorschläge: {REVIEW_FIELD_LABELS[review.field]}</h3>
+            <p>Änderungen werden erst mit „Kampagne speichern“ übernommen.</p>
+            {review.suggestions.map((entry, index) => (
+              <div key={index} className="workspace-card" style={{ marginBottom: 12, padding: 12, opacity: entry.status === "offen" ? 1 : 0.6 }}>
+                <p style={{ whiteSpace: "pre-wrap" }}>{renderHighlightedQuote(review.field, review.topic, entry.quote)}</p>
+                <p><strong>Problem:</strong> {entry.problem}</p>
+                <p><strong>Vorschlag:</strong> {entry.replacement || "(Stelle entfernen)"}</p>
+                {entry.status === "offen" ? (
+                  <div className="call-report-actions">
+                    <button type="button" className="btn" onClick={() => decideSuggestion(index, true)}>Übernehmen</button>
+                    <button type="button" className="btn ghost" onClick={() => decideSuggestion(index, false)}>Verwerfen</button>
+                  </div>
+                ) : <em>{entry.status}</em>}
+              </div>
+            ))}
+            <button type="button" className="btn ghost" onClick={() => setReview(null)}>Fertig</button>
+          </div>
+        </div>
+      ) : null}
+
+      {activeView === "tickets" && currentUser?.role === "master" ? (
+      <section className="workspace-page top-section">
+        <div className="workspace-intro"><h2>Tickets</h2><p>Von Nutzern gemeldete Gesprächsreports.</p></div>
+        {ticketsError ? <p>{ticketsError}</p> : null}
+        {tickets.length === 0 && !ticketsError ? <p>Keine Tickets vorhanden.</p> : null}
+        {tickets.map((ticket) => (
+          <section className="workspace-card" key={ticket.id} style={{ marginBottom: 16 }}>
+            <div className="workspace-card-body">
+              <h3>{ticket.report.company} · {ticket.report.topic}</h3>
+              <p><strong>Gemeldet von:</strong> {ticket.reporterName} am {formatDate(ticket.createdAt)}</p>
+              <p style={{ whiteSpace: "pre-wrap" }}><strong>Problem:</strong> {ticket.note}</p>
+              <details>
+                <summary>Kompletter Report</summary>
+                <p>Ansprechpartner: {ticket.report.contactName || "-"} · Ergebnis: {ticket.report.outcome} · Call SID: {ticket.callSid || "-"}</p>
+                <p style={{ whiteSpace: "pre-wrap" }}>{ticket.report.summary}</p>
+                <pre style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify(ticket.report, null, 2)}</pre>
+                {ticket.callSid ? <a href={`/api/reports/transcript?callSid=${encodeURIComponent(ticket.callSid)}`} target="_blank" rel="noreferrer">Transkript öffnen</a> : null}
+              </details>
+              <label>Status
+                <select value={ticket.status} onChange={(event) => void updateTicket(ticket.id, { status: event.target.value as ReportTicket["status"] })}>
+                  <option value="offen">offen</option>
+                  <option value="in Prüfung">in Prüfung</option>
+                  <option value="erledigt">erledigt</option>
+                </select>
+              </label>
+              <label>Notiz des Masters
+                <textarea rows={2} defaultValue={ticket.masterNote} onBlur={(event) => { if (event.target.value !== ticket.masterNote) void updateTicket(ticket.id, { masterNote: event.target.value }); }} />
+              </label>
+              <button type="button" className="btn danger" onClick={() => void removeTicket(ticket.id)}>Ticket löschen</button>
+            </div>
+          </section>
+        ))}
       </section>
       ) : null}
 
@@ -3743,12 +3976,6 @@ export default function HomePage() {
                         </label>
                         <label>
                           Auftrag für Gloria
-                          {!sharedCampaignReadOnly ? (
-                            <button type="button" className="btn ghost" onClick={() => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], callObjective: SUGGESTED_OBJECTIVE(detailTopic) },
-                            }))}>Vorschlag einfügen</button>
-                          ) : null}
                           <textarea
                             value={activeDraft.callObjective ?? ""}
                             readOnly={sharedCampaignReadOnly}
@@ -3760,6 +3987,7 @@ export default function HomePage() {
                               [detailTopic]: { ...current[detailTopic], callObjective: event.target.value },
                             }))}
                           />
+                          {renderReviewButton("callObjective")}
                           <span className="subtle">
                             Beschreibe das gewünschte Ergebnis und wichtige Schwerpunkte (maximal 5.000 Zeichen). Gloria verfolgt diesen Auftrag flexibel, beantwortet erst die Anliegen der Person und nutzt die Wissensquellen für passende, belegte Antworten.
                           </span>
@@ -3817,12 +4045,6 @@ export default function HomePage() {
                         </label>
                         <label className="full-row">
                           Verbindliche Gesprächsregeln
-                          {!sharedCampaignReadOnly ? (
-                            <button type="button" className="btn ghost" onClick={() => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], conversationGuardrails: SUGGESTED_GUARDRAILS },
-                            }))}>Vorschlag einfügen</button>
-                          ) : null}
                           <textarea
                             value={activeDraft.conversationGuardrails ?? ""}
                             rows={5}
@@ -3832,16 +4054,11 @@ export default function HomePage() {
                               [detailTopic]: { ...current[detailTopic], conversationGuardrails: event.target.value },
                             }))}
                           />
+                          {renderReviewButton("conversationGuardrails")}
                         </label>
                         <label className="full-row">
                           Fragen nach bestätigtem Termin
                           <span className="subtle">Eine Frage pro Zeile, wörtlich so, wie Gloria sie stellt – keine Anweisungen. Gloria fragt sie erst nach Terminbestätigung und Zustimmung ab. Fragen zu Adresse oder Parken werden bei digitalen Terminen automatisch übersprungen.</span>
-                          {!sharedCampaignReadOnly ? (
-                            <button type="button" className="btn ghost" onClick={() => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], preparationQuestions: SUGGESTED_PREPARATION_QUESTIONS },
-                            }))}>Vorschlag einfügen</button>
-                          ) : null}
                           <textarea
                             value={activeDraft.preparationQuestions ?? activeDraft.pkvHealthQuestions ?? ""}
                             readOnly={sharedCampaignReadOnly}
@@ -3851,6 +4068,7 @@ export default function HomePage() {
                               [detailTopic]: { ...current[detailTopic], preparationQuestions: event.target.value },
                             }))}
                           />
+                          {renderReviewButton("preparationQuestions")}
                         </label>
                         <label className="full-row">
                           Webseiten als Wissensquellen
