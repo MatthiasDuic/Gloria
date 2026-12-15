@@ -113,13 +113,16 @@ export type PreparationTransition = {
   speechText?: string;
 };
 
+const INSTRUCTION_LINE = /\b(?:klären|vermerk\w*|erfragen|nachfragen)\b|\bkeine\s+(?:erneute|wiederholung)|\bnur\s+(?:einmal|bei)\b|\b(?:sage|frage|stelle)\s+(?:nur|nicht|keine)\b/i;
+const ON_SITE_QUESTION = /\b(?:adresse|parken|parkplatz|parkmöglichkeit\w*|anfahrt|vor\s+ort)\b/i;
+
 export function buildPreparationQuestions(policy: PreparationPolicy | null): string[] {
   const source = policy?.preparationQuestions || policy?.pkvHealthQuestions
     || policy?.requiredQuestions || policy?.requiredData || "";
   const questions = source
     .split(/\r?\n/)
     .map((line) => line.replace(/^\s*(?:[-*]|\d+[.)])\s*/, "").trim())
-    .filter((line) => line.length > 3 && !/\b(?:e-?mail|terminbestätigung)\b/i.test(line));
+    .filter((line) => line.length > 3 && !/\b(?:e-?mail|terminbestätigung)\b/i.test(line) && !INSTRUCTION_LINE.test(line));
   return questions.slice(0, 20);
 }
 
@@ -239,7 +242,15 @@ export function beginPreparation(
   turns: ConversationTurn[],
   appointmentMode?: AppointmentMode,
 ): PreparationTransition {
-  const state: PreparationState = { ...initialState, appointmentMode: appointmentMode ?? initialState.appointmentMode, confirmedSlotPhrase };
+  const mode = appointmentMode ?? initialState.appointmentMode;
+  const state: PreparationState = {
+    ...initialState,
+    questions: mode === "Microsoft Teams"
+      ? initialState.questions.filter((question) => !ON_SITE_QUESTION.test(question))
+      : initialState.questions,
+    appointmentMode: mode,
+    confirmedSlotPhrase,
+  };
   const confirmation = `Der Termin ${confirmedSlotPhrase} ist bestätigt.`;
   const emailQuestion = appointmentEmailQuestion(false, isAnnualReviewTopic(state.topic));
   if (state.questions.length === 0) {

@@ -65,8 +65,14 @@ type AppointmentModeSignal = {
   question: boolean;
 };
 
+// Periods inside ordinal dates ("8. Januar") and numeric dates ("24.12.") must not end a sentence.
+const DATE_DOT = "\u0001";
+
 function splitChoiceClauses(text: string): ChoiceClause[] {
-  const sentences = text.match(/[^.!?]+[.!?]?/g) || [text];
+  const masked = text
+    .replace(/\b(\d{1,2})\.(\d{1,2})\./g, `$1${DATE_DOT}$2${DATE_DOT}`)
+    .replace(new RegExp(`\\b(\\d{1,2})\\.(?=\\s*(?:${MONTH_NAMES})\\b)`, "gi"), `$1${DATE_DOT}`);
+  const sentences = masked.match(/[^.!?]+[.!?]?/g) || [masked];
   return sentences.flatMap((sentence) => {
     const question = sentence.includes("?");
     const clauses: ChoiceClause[] = [];
@@ -94,12 +100,12 @@ function splitChoiceClauses(text: string): ChoiceClause[] {
       });
     }
     return clauses;
-  });
+  }).map((clause) => ({ ...clause, text: clause.text.replaceAll(DATE_DOT, ".") }));
 }
 
 function isNegatedChoice(text: string): boolean {
   const normalized = text.replace(/\bnicht\s+nur\b/i, "nur");
-  return /\b(?:nicht|kein(?:e|en|er|em|es)?|niemals|keinesfalls|weder)\b/i.test(normalized);
+  return /\b(?:nicht|kein(?:e|en|er|em|es)?|niemals|keinesfalls|weder)\b|\bfällt\s+(?:raus|weg|aus)\b|\bscheidet\s+aus\b/i.test(normalized);
 }
 
 function analyzeAppointmentPreference(text: string): { value?: "morning" | "afternoon"; mentioned: boolean } {
@@ -272,7 +278,10 @@ export function matchOfferedAppointmentSelection(text: string, offeredSlots: str
 }
 
 function matchOfferedSelectionClause(text: string, offeredSlots: string[]): string | undefined {
-  const normalized = normalizeSlot(text);
+  const monthList = MONTH_NAMES.split("|");
+  const withNamedMonth = text.replace(/\b(\d{1,2})\.(\d{1,2})\./g, (match, day: string, month: string) =>
+    monthList[Number(month) - 1] ? `${day}. ${monthList[Number(month) - 1]}` : match);
+  const normalized = normalizeSlot(withNamedMonth);
   const datePattern = /\b(\d{1,2}|[a-zäöüß]+)\s+(januar|februar|märz|april|mai|juni|juli|august|september|oktober|november|dezember)\b/gi;
   const dates = [...normalized.matchAll(datePattern)];
   if (dates.length) {
@@ -283,6 +292,11 @@ function matchOfferedSelectionClause(text: string, offeredSlots: string[]): stri
       : SPOKEN_ORDINAL_DAYS.indexOf(ordinal) + 1;
     const matches = offeredSlots.filter((slot) => ` ${normalizeSlot(slot)} `.includes(` ${day} ${month} `));
     return matches.length === 1 ? matches[0] : undefined;
+  }
+  const bareDay = normalized.match(/\b(?:am|den|der|dem)\s+(\d{1,2})(?!\d|:|\s+uhr)\b/)?.[1];
+  if (bareDay) {
+    const matches = offeredSlots.filter((slot) => new RegExp(`\\b${Number(bareDay)} (?:${MONTH_NAMES})\\b`).test(normalizeSlot(slot)));
+    if (matches.length === 1) return matches[0];
   }
   const first = normalized === "1" || /\berste[nrs]?\b/i.test(normalized);
   const second = normalized === "2" || /\bzweite[nrs]?\b/i.test(normalized);
@@ -322,6 +336,27 @@ function isUnclearSlotSelection(text: string): boolean {
   return trimmed.split(/\s+/).length <= 5;
 }
 
+// Slots the assistant actually offered in its last message, in order of appearance (the model may offer new ones freely).
+function extractSpokenOfferedSlots(assistantText: string, freeSlotsPrompt: string | undefined): string[] {
+  const spoken = normalizeSlot(assistantText);
+  if (!spoken) return [];
+  const found: Array<{ slot: string; index: number }> = [];
+  for (const line of (freeSlotsPrompt || "").split(/\r?\n/)) {
+    const slot = line.replace(/^\s*[-*]\s*/, "").trim();
+    if (!/\b(?:Montag|Dienstag|Mittwoch|Donnerstag|Freitag)\b/i.test(slot)) continue;
+    const candidates = [
+      normalizeSlot(convertSlotPhraseForSpeech(slot)),
+      normalizeSlot(slot).replace(/ uhr$/, ""),
+    ];
+    const index = Math.min(...candidates.map((candidate) => {
+      const at = spoken.indexOf(candidate);
+      return at < 0 ? Infinity : at;
+    }));
+    if (Number.isFinite(index) && !found.some((entry) => entry.slot === slot)) found.push({ slot, index });
+  }
+  return found.sort((a, b) => a.index - b.index).map((entry) => entry.slot);
+}
+
 export type AppointmentRoutingState = {
   appointmentOfferedSlots?: string[];
   selectedAppointmentSlot?: string;
@@ -337,6 +372,16 @@ export function advanceAppointmentRouting(
 ): { state: AppointmentRoutingState; speechText?: string; readyToBook?: boolean } {
   const latestUser = [...turns].reverse().find((turn) => turn.role === "user")?.text || "";
   const lastAssistant = [...turns].reverse().find((turn) => turn.role === "assistant")?.text || "";
+  const spokenOffer = extractSpokenOfferedSlots(lastAssistant, freeSlotsPrompt);
+  if (spokenOffer.length === 2 && spokenOffer.join("|") !== (state.appointmentOfferedSlots || []).join("|")) {
+    state = {
+      ...state,
+      appointmentOfferedSlots: spokenOffer,
+      selectedAppointmentSlot: state.selectedAppointmentSlot && spokenOffer.includes(state.selectedAppointmentSlot)
+        ? state.selectedAppointmentSlot
+        : undefined,
+    };
+  }
   const modeSignal = analyzeAppointmentMode(latestUser);
   const mode = modeSignal.mode || (modeFirst && !modeSignal.mentioned ? state.appointmentMode : undefined);
   const modeQuestion = modeFirst

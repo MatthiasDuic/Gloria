@@ -406,3 +406,12 @@ test("initializes PKV completion questions synchronously from the call topic", (
   assert.equal(state.stage, "inactive");
   assert.equal(state.questions.length, 0);
 });
+test("never speaks instruction lines and skips on-site questions for digital appointments", () => {
+  const questions = buildPreparationQuestions({
+    preparationQuestions: "Terminart/Ort einmal klären: beim Kunden\nKeine erneute Terminwahl\nWie lautet die genaue Adresse, an der Herr Königsmann Sie besucht?\nWer ist vor Ort der Ansprechpartner?\nUnter welcher Rufnummer sind Sie am besten erreichbar?",
+  });
+  assert.equal(questions.length, 3);
+  const state = createPreparationState({ preparationQuestions: questions.join("\n") });
+  assert.deepEqual(beginPreparation(state, "Montag um zehn Uhr", [], "Microsoft Teams").state.questions, ["Unter welcher Rufnummer sind Sie am besten erreichbar?"]);
+  assert.equal(beginPreparation(state, "Montag um zehn Uhr", [], "Beim Kunden vor Ort").state.questions.length, 3);
+});
