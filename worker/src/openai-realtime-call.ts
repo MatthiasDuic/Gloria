@@ -2695,7 +2695,8 @@ export async function handleOpenAiRealtimeTelnyxStream(
           anchored?.prefetchController?.abort();
         };
         if (ctx && transcript) {
-          const latencyMs = ctx.lastUserFinalAt ? Date.now() - ctx.lastUserFinalAt : undefined;
+          // Reaktionszeit = bis zum ersten Audio, nicht bis zum Ende der (langen) Antwort.
+          const latencyMs = ctx.lastUserFinalAt ? Math.max(0, (firstTtsChunkAt ?? Date.now()) - ctx.lastUserFinalAt) : undefined;
           if (ctx.lastUserFinalAt) {
             log.info("realtime.turn_latency_completed", {
               callSid: ctx.callSid,

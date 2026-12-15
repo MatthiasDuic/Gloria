@@ -153,7 +153,7 @@ function asksSensitiveInformation(questions: string[]): boolean {
 
 function preparationConsentQuestion(state: PreparationState): string {
   return asksSensitiveInformation(state.questions)
-    ? "Zur Vorbereitung frage ich noch ein paar kurze Basisdaten ab. Passt das?"
+    ? "Zur Vorbereitung frage ich noch ein paar kurze Basisdaten ab. Einzelne Fragen können Sie jederzeit überspringen. Passt das?"
     : "Für die freiwillige Vorbereitung würde ich Ihnen noch einige kurze Fragen stellen. Ist das für Sie in Ordnung?";
 }
 
