@@ -363,6 +363,13 @@ function pickText(value: string | undefined, fallback?: string) {
 
 const DEFAULT_ICEBREAKER = "Als KI verspreche ich: Heute keine Weltherrschaft.";
 
+const SPEAKING_STYLE_HINTS: Record<string, string> = {
+  "": "Standard entspricht „Sachlich und professionell“.",
+  neutral: "Gloria spricht sachlich, freundlich und professionell: klare, höfliche Sätze ohne Floskeln und ohne übertriebene Herzlichkeit.",
+  warm: "Gloria spricht warm, persönlich und zugewandt: kurze, natürliche Sätze, freundlicher Ton, aber nicht aufdringlich.",
+  concise: "Gloria fasst sich besonders kurz und kommt direkt auf den Punkt: meist nur ein bis zwei kurze Sätze pro Antwort.",
+};
+
 type ReviewField = "callObjective" | "conversationGuardrails" | "preparationQuestions";
 type ReviewSuggestion = { quote: string; problem: string; replacement: string; status: "offen" | "übernommen" | "verworfen" };
 const REVIEW_FIELD_LABELS: Record<ReviewField, string> = {
@@ -4063,6 +4070,7 @@ export default function HomePage() {
                             <option value="warm">Warm und persönlich</option>
                             <option value="concise">Besonders kurz</option>
                           </select>
+                          <span className="subtle">{SPEAKING_STYLE_HINTS[activeDraft.speakingStyle ?? ""] ?? SPEAKING_STYLE_HINTS[""]}</span>
                         </label>
                         <label className="full-row">
                           Verbindliche Gesprächsregeln
