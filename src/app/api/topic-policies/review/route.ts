@@ -24,7 +24,7 @@ const FIELDS = {
       "Die Regeln gelten für das ganze Gespräch. Sie müssen eindeutig, kurz und widerspruchsfrei sein.",
       "Sie dürfen Transparenz (Gloria ist eine KI), Datenschutz, Freiwilligkeit und das Respektieren eines Neins nicht aufheben.",
       "Gloria stellt immer nur eine Hauptfrage zur Zeit und hält Dialogzüge kurz.",
-      "Regeln, die den Terminablauf (Terminart, Terminauswahl, Kalender) selbst festlegen, kollidieren mit der festen Worker-Steuerung und sollten entfernt oder als Wunsch formuliert werden.",
+      "Der Terminablauf ist fest im System eingebaut und läuft automatisch: Gloria bietet nur tatsächlich freie Kalendertermine an (nie erfundene), nennt immer genau zwei Terminoptionen mit unterschiedlichen Wochentagen und mindestens zwei Tagen Abstand, fragt zuerst nach Vormittag/Nachmittag, akzeptiert andere Wunschzeiträume und fragt Terminart (vor Ort oder Teams) selbst ab. Regeln im Text, die genau dasselbe sagen, sind überflüssig; Regeln, die davon abweichen, werden ignoriert oder stören den Ablauf.",
     ],
   },
   preparationQuestions: {
@@ -75,7 +75,8 @@ export async function POST(request: Request) {
     "Maßgebliche Regeln für dieses Feld:",
     ...config.rules.map((rule) => `- ${rule}`),
     "Finde nur echte, konkrete Schwachstellen (höchstens 6). Ändere nichts, was in Ordnung ist. Schreibe nicht den ganzen Text um.",
-    "Für jede Schwachstelle gib an: 'quote' = eine wörtlich im Text vorkommende Passage (exakt kopiert, möglichst kurz, höchstens eine Zeile oder ein Satz), 'problem' = kurze Begründung auf Deutsch (ein Satz), 'replacement' = Ersatztext für genau diese Passage. Ist die Passage zu löschen, ist 'replacement' ein leerer String.",
+    "Für jede Schwachstelle gib an: 'quote' = eine wörtlich im Text vorkommende Passage (exakt kopiert, möglichst kurz, höchstens eine Zeile oder ein Satz), 'problem' = Begründung auf Deutsch in ein bis zwei Sätzen, 'replacement' = Ersatztext für genau diese Passage. Ist die Passage zu löschen, ist 'replacement' ein leerer String.",
+    "Die 'problem'-Begründung richtet sich an Vertriebsmitarbeiter ohne technisches Wissen. Verwende nie Begriffe wie 'Worker' oder 'Worker-Steuerung'. Erkläre konkret, was Gloria an dieser Stelle von sich aus tut (z. B. 'Gloria bietet automatisch immer zwei freie Termine an – diese Zeile ist daher überflüssig und kann entfallen') oder warum die Formulierung im Gespräch Probleme macht (z. B. 'würde wörtlich vorgelesen').",
     "Ist der Text in Ordnung, gib eine leere Liste zurück.",
   ].join("\n");
 
