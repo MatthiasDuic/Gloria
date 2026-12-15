@@ -888,6 +888,7 @@ export async function handleOpenAiRealtimeTelnyxStream(
       media: { payload: frame.toString("base64") },
     }),
     onIdle: () => {
+      log.info("realtime.playback_finished", { callSid: ctx?.callSid, ...playback.audioStats() });
       if (callbackNumberTtsTurn === ttsTurn && playback.bytesSent() > 0) {
         callbackNumberDelivered = true;
         if (ctx) ctx.callbackNumberDelivered = true;
@@ -1290,6 +1291,7 @@ export async function handleOpenAiRealtimeTelnyxStream(
     clearBargeInRecovery();
     ttsTurn += 1;
     ttsAbortController?.abort();
+    const audioStats = playback.audioStats();
     const interruption = playback.interrupt();
     responseInterrupted = true;
     responses.markInterruptRequested();
@@ -1308,6 +1310,7 @@ export async function handleOpenAiRealtimeTelnyxStream(
       audioEndMs: interruption.audioEndMs,
       playbackCleared: plan.clearTelnyxPlayback,
       ttsAgeMs: Math.round(ttsAge),
+      ...audioStats,
     });
     return true;
   };
