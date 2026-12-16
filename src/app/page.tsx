@@ -362,6 +362,12 @@ function pickText(value: string | undefined, fallback?: string) {
 }
 
 const DEFAULT_ICEBREAKER = "Als KI verspreche ich: Heute keine Weltherrschaft.";
+const MASTER_WORKER_PROFILE_TEMPLATE = [
+  "Du bist Gloria, die transparente KI-Assistentin des Auftraggebers.",
+  "Führe den Auftrag dieses Kampagnenthemas flexibel, dialogorientiert und natürlich aus. Verwende den Kampagnenauftrag und freigegebene Informationen als fachliche Grundlage, nicht als starres Skript.",
+  "Reagiere zuerst auf die letzte Aussage, passe Länge und Ton an die Situation an und stelle höchstens eine passende Hauptfrage. Beantworte Fragen und Einwände ehrlich, bevor du zum Gesprächsziel zurückkehrst.",
+  "Respektiere Zeitmangel, Freiwilligkeit und eine klare Ablehnung. Globale Vorgaben zu Transparenz, Datenschutz und Sicherheit bleiben verbindlich.",
+].join("\n");
 
 const SPEAKING_STYLE_HINTS: Record<string, string> = {
   "": "Standard entspricht „Sachlich und professionell“.",
@@ -371,6 +377,7 @@ const SPEAKING_STYLE_HINTS: Record<string, string> = {
 };
 
 type ReviewField = "callObjective" | "conversationGuardrails" | "preparationQuestions";
+type CampaignVersionField = ReviewField | "icebreakerText";
 type ReviewSuggestion = { quote: string; problem: string; replacement: string; status: "offen" | "übernommen" | "verworfen" };
 const REVIEW_FIELD_LABELS: Record<ReviewField, string> = {
   callObjective: "Auftrag für Gloria",
@@ -411,6 +418,7 @@ const TOPIC_POLICY_EDITABLE_FIELDS: Array<keyof TopicPolicyConfig> = [
   "topicSummary",
   "behavior",
   "conversationGuardrails",
+  "workerInstructions",
   "requiredQuestions",
   "preparationQuestions",
   "exampleSentences",
@@ -701,6 +709,7 @@ function buildDraftFromPreset(topic: Topic, existing?: Partial<TopicPolicyConfig
     topicSummary: pickText(existing?.topicSummary, preset.topicSummary),
     behavior: pickText(existing?.behavior, preset.behavior),
     conversationGuardrails: pickText(existing?.conversationGuardrails, preset.conversationGuardrails),
+    workerInstructions: existing?.workerInstructions ?? MASTER_WORKER_PROFILE_TEMPLATE,
     requiredQuestions: pickText(existing?.requiredQuestions || existing?.requiredData, preset.requiredQuestions),
     preparationQuestions: pickText(
       existing?.preparationQuestions || existing?.pkvHealthQuestions,
@@ -755,6 +764,7 @@ function buildNewCampaignDraft(topic: Topic): TopicPolicyConfig {
     id: `topic-policy-${topic.toLowerCase().replace(/\s+/g, "-")}`,
     topic,
     callObjective: "",
+    workerInstructions: MASTER_WORKER_PROFILE_TEMPLATE,
     preparationQuestions: "",
     knowledge: "",
     knowledgeSources: [],
@@ -1084,6 +1094,7 @@ export default function HomePage() {
   const [selectedReport, setSelectedReport] = useState<DashboardData["reports"][number] | null>(null);
   const [review, setReview] = useState<{ topic: Topic; field: ReviewField; suggestions: ReviewSuggestion[] } | null>(null);
   const [reviewLoading, setReviewLoading] = useState<ReviewField | null>(null);
+  const [lastCampaignVersions, setLastCampaignVersions] = useState<Record<string, string>>({});
   const [reportTicketTarget, setReportTicketTarget] = useState<DashboardData["reports"][number] | null>(null);
   const [ticketNote, setTicketNote] = useState("");
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
@@ -2107,6 +2118,8 @@ export default function HomePage() {
         return;
       }
       const next = current.replace(suggestion.quote, () => suggestion.replacement).replace(/\n{3,}/g, "\n\n").trim();
+      const versionKey = `${review.topic}::${review.field}`;
+      setLastCampaignVersions((versions) => ({ ...versions, [versionKey]: current }));
       setDraftScripts((drafts) => ({ ...drafts, [review.topic]: { ...drafts[review.topic], [review.field]: next } }));
     }
     setReview({
@@ -2115,12 +2128,38 @@ export default function HomePage() {
     });
   }
 
+  function restoreCampaignField(topic: Topic, field: CampaignVersionField) {
+    const versionKey = `${topic}::${field}`;
+    const previous = lastCampaignVersions[versionKey];
+    if (previous === undefined) return;
+
+    setDraftScripts((drafts) => ({ ...drafts, [topic]: { ...drafts[topic], [field]: previous } }));
+    setLastCampaignVersions((versions) => {
+      const next = { ...versions };
+      delete next[versionKey];
+      return next;
+    });
+    setNotice("Letzte Version wiederhergestellt. Zum Übernehmen die Kampagne speichern.");
+  }
+
   function renderReviewButton(field: ReviewField) {
     if (sharedCampaignReadOnly) return null;
+    const versionKey = `${detailTopic}::${field}`;
     return (
-      <button type="button" className="btn ghost" disabled={busy || reviewLoading !== null} onClick={() => void runReview(field)}>
-        {reviewLoading === field ? "Gloria prüft …" : "Text prüfen & Verbesserungen vorschlagen"}
-      </button>
+      <div className="playbook-action-row">
+        <button type="button" className="btn" disabled={busy || reviewLoading !== null} onClick={() => void runReview(field)}>
+          {reviewLoading === field ? "Gloria prüft …" : "Text prüfen & Verbesserungen vorschlagen"}
+        </button>
+        <button
+          type="button"
+          className="btn playbook-reset"
+          disabled={busy || reviewLoading !== null || lastCampaignVersions[versionKey] === undefined}
+          title="Den Text vor der letzten übernommenen Verbesserung wiederherstellen."
+          onClick={() => restoreCampaignField(detailTopic, field)}
+        >
+          Zurücksetzen
+        </button>
+      </div>
     );
   }
 
@@ -2205,6 +2244,7 @@ export default function HomePage() {
 
   async function generateIcebreaker(topic: Topic) {
     const draft = draftScripts[topic];
+    const previous = draft?.icebreakerText ?? DEFAULT_ICEBREAKER;
     setBusy(true);
     try {
       const response = await fetch("/api/topic-policies/icebreaker", {
@@ -2217,6 +2257,7 @@ export default function HomePage() {
         throw new Error(payload.error || "Eisbrecher konnte nicht erstellt werden.");
       }
       const icebreaker = payload.icebreaker;
+      setLastCampaignVersions((versions) => ({ ...versions, [`${topic}::icebreakerText`]: previous }));
       setDraftScripts((current) => ({ ...current, [topic]: { ...current[topic], icebreakerText: icebreaker } }));
       setNotice("Neuer Eisbrecher eingefügt. Zum Übernehmen die Kampagne speichern.");
     } catch (error) {
@@ -4021,6 +4062,23 @@ export default function HomePage() {
                           </span>
                         </label>
                         <label className="full-row">
+                          Worker-Profil für dieses Thema
+                          <span className="subtle">
+                            Dieses Profil ist eine eigene Kopie der Master-Vorlage und gilt nur für dieses Kampagnenthema. Globale Regeln zu Transparenz, Datenschutz und Sicherheit bleiben verbindlich.
+                          </span>
+                          <textarea
+                            value={activeDraft.workerInstructions ?? MASTER_WORKER_PROFILE_TEMPLATE}
+                            readOnly={sharedCampaignReadOnly}
+                            rows={8}
+                            maxLength={8000}
+                            placeholder="Beschreibe, wie Gloria dieses Thema führen und auf Gesprächssituationen reagieren soll."
+                            onChange={(event) => setDraftScripts((current) => ({
+                              ...current,
+                              [detailTopic]: { ...current[detailTopic], workerInstructions: event.target.value },
+                            }))}
+                          />
+                        </label>
+                        <label className="full-row">
                           Begrüßung beim Entscheider
                           <select
                             value={activeDraft.greetingStyle === "plain" ? "plain" : "icebreaker"}
@@ -4048,9 +4106,20 @@ export default function HomePage() {
                               }))}
                             />
                             {!sharedCampaignReadOnly ? (
-                              <button type="button" className="btn ghost" disabled={busy} onClick={() => void generateIcebreaker(detailTopic)}>
-                                Neuen Eisbrecher von Gloria generieren
-                              </button>
+                              <div className="playbook-action-row">
+                                <button type="button" className="btn" disabled={busy} onClick={() => void generateIcebreaker(detailTopic)}>
+                                  Neuen Eisbrecher von Gloria generieren
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn playbook-reset"
+                                  disabled={busy || lastCampaignVersions[`${detailTopic}::icebreakerText`] === undefined}
+                                  title="Den Eisbrecher vor der letzten Generierung wiederherstellen."
+                                  onClick={() => restoreCampaignField(detailTopic, "icebreakerText")}
+                                >
+                                  Zurücksetzen
+                                </button>
+                              </div>
                             ) : null}
                             <span className="subtle">Ein kurzer, harmloser Satz. Du kannst ihn selbst ändern oder von Gloria einen neuen Vorschlag erstellen lassen.</span>
                           </label>

@@ -53,6 +53,19 @@ test("treats the campaign objective as Gloria's task and uses website knowledge 
   assert.doesNotMatch(prompt, /Topic Policy|Fragenkatalog abzuspulen/);
 });
 
+test("applies a customizable campaign worker profile without overriding global safeguards", () => {
+  const profile = "Sprich besonders ruhig und stelle erst nach einer kurzen Einordnung eine Frage.";
+  const prompt = topicPolicyToSystemPrompt({
+    topic: "Energie",
+    callObjective: "Einen Orientierungstermin anbieten.",
+    workerInstructions: profile,
+  });
+
+  assert.match(prompt, /INDIVIDUELLES WORKER-PROFIL FÜR DIESES THEMA/);
+  assert.ok(prompt.includes(profile));
+  assert.match(prompt, /Die globalen Regeln zu Transparenz, Datenschutz, Sicherheit, Freiwilligkeit und respektvollem Umgang mit Ablehnung haben immer Vorrang/);
+});
+
 test("keeps a detailed campaign assignment in the model context", () => {
   const task = `${"Wichtiger Kampagnenauftrag. ".repeat(80)}Besonderen Schwerpunkt auf die Terminvorbereitung legen.`;
   const prompt = topicPolicyToSystemPrompt({ topic: "Service", callObjective: task });

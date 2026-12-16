@@ -13,6 +13,7 @@ export const TopicPolicyPayloadSchema = z
     topicSummary: z.string().optional(),
     behavior: z.string().optional(),
     conversationGuardrails: z.string().optional(),
+    workerInstructions: z.string().max(8000).optional(),
     requiredQuestions: z.string().optional(),
     preparationQuestions: z.string().optional(),
     exampleSentences: z.string().optional(),
@@ -85,6 +86,11 @@ export const TOPIC_POLICY_JSON_SCHEMA_V1 = {
     conversationGuardrails: {
       type: "string",
       description: "Harte Regeln, Verbote und Muss-Vorgaben fuer das Thema.",
+    },
+    workerInstructions: {
+      type: "string",
+      description: "Kampagnenspezifisches Worker-Profil. Globale Regeln zu Transparenz, Datenschutz und Sicherheit bleiben verbindlich.",
+      maxLength: 8000,
     },
     requiredQuestions: {
       type: "string",

@@ -3037,6 +3037,8 @@ export async function readUserScriptsFromPostgres(userId: string): Promise<Scrip
         behavior: typeof data.behavior === "string" ? data.behavior : undefined,
         conversationGuardrails:
           typeof data.conversationGuardrails === "string" ? data.conversationGuardrails : undefined,
+        workerInstructions:
+          typeof data.workerInstructions === "string" ? data.workerInstructions : undefined,
         requiredQuestions:
           typeof data.requiredQuestions === "string"
             ? data.requiredQuestions

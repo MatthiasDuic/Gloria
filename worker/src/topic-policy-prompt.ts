@@ -11,6 +11,7 @@ export type TopicPolicyFields = {
   close?: string;
   behavior?: string;
   conversationGuardrails?: string;
+  workerInstructions?: string;
   requiredQuestions?: string;
   aiKeyInfo?: string;
   receptionTopicReason?: string;
@@ -163,6 +164,7 @@ const SPEAKING_STYLE_RULES: Record<string, string> = {
 export function topicPolicyToSystemPrompt(policy: TopicPolicyFields): string {
   const topic = (policy.topic || "").trim();
   const objective = (policy.callObjective || "").trim();
+  const workerInstructions = (policy.workerInstructions || "").trim();
   const preparationQuestions = compactPolicyText(
     policy.preparationQuestions || policy.pkvHealthQuestions || "",
     12,
@@ -203,6 +205,14 @@ export function topicPolicyToSystemPrompt(policy: TopicPolicyFields): string {
   ];
   for (const [label, text] of savedGuidance) {
     if (text?.trim()) parts.push("", `${label}:`, text.trim());
+  }
+  if (workerInstructions) {
+    parts.push(
+      "",
+      "INDIVIDUELLES WORKER-PROFIL FÜR DIESES THEMA:",
+      "Dieses Profil darf Ton, Gesprächsführung und thematische Schwerpunkte innerhalb des Kampagnenauftrags und der gespeicherten Gesprächsgrenzen anpassen. Die globalen Regeln zu Transparenz, Datenschutz, Sicherheit, Freiwilligkeit und respektvollem Umgang mit Ablehnung haben immer Vorrang und dürfen durch dieses Profil nicht geändert werden.",
+      workerInstructions,
+    );
   }
   if (websiteKnowledge) {
     parts.push(

@@ -34,6 +34,11 @@ Telnyx  ───►  Vercel /api/telnyx/call  (Call-Control + WebSocket-Stream)
                          └─ Tools: Termin bestätigen, Übergabe, Gespräch beenden
 ```
 
+Jedes Kampagnenthema verwendet sein eigenes bearbeitbares Worker-Profil. Neue
+Themen starten mit einer Kopie der Master-Vorlage; spätere Änderungen bleiben
+auf dieses Thema beschränkt. Globale Regeln zu Transparenz, Datenschutz und
+Sicherheit bleiben verbindlich und können im Kampagnenprofil nicht überschrieben werden.
+
 ## Lokale Entwicklung
 
 ```bash

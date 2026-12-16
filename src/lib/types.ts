@@ -234,6 +234,8 @@ export interface TopicPolicyConfig {
    * Harte Leitplanken und Verbote für dieses Thema.
    */
   conversationGuardrails?: string;
+  /** Kampagnenspezifische Anweisungen für die bearbeitbare Worker-Kopie. */
+  workerInstructions?: string;
   /**
    * Pflichtfragen, die in der Terminierungs-/Vorbereitungsphase gestellt
    * werden müssen oder in die Terminbestätigungsmail gehören.
