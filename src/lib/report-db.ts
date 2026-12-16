@@ -3039,6 +3039,14 @@ export async function readUserScriptsFromPostgres(userId: string): Promise<Scrip
           typeof data.conversationGuardrails === "string" ? data.conversationGuardrails : undefined,
         workerInstructions:
           typeof data.workerInstructions === "string" ? data.workerInstructions : undefined,
+        workerPersonality:
+          typeof data.workerPersonality === "string" ? data.workerPersonality : undefined,
+        workerConversationFlow:
+          typeof data.workerConversationFlow === "string" ? data.workerConversationFlow : undefined,
+        workerObjectionHandling:
+          typeof data.workerObjectionHandling === "string" ? data.workerObjectionHandling : undefined,
+        workerReceptionHandling:
+          typeof data.workerReceptionHandling === "string" ? data.workerReceptionHandling : undefined,
         requiredQuestions:
           typeof data.requiredQuestions === "string"
             ? data.requiredQuestions

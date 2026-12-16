@@ -234,7 +234,12 @@ export interface TopicPolicyConfig {
    * Harte Leitplanken und Verbote für dieses Thema.
    */
   conversationGuardrails?: string;
-  /** Kampagnenspezifische Anweisungen für die bearbeitbare Worker-Kopie. */
+  /** Kampagnenspezifische Worker-Anweisungen zu Auftreten und Gesprächsführung. */
+  workerPersonality?: string;
+  workerConversationFlow?: string;
+  workerObjectionHandling?: string;
+  workerReceptionHandling?: string;
+  /** Legacy-Profilfeld, wird beim Laden in workerConversationFlow übernommen. */
   workerInstructions?: string;
   /**
    * Pflichtfragen, die in der Terminierungs-/Vorbereitungsphase gestellt

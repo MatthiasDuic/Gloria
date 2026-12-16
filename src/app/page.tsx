@@ -362,12 +362,37 @@ function pickText(value: string | undefined, fallback?: string) {
 }
 
 const DEFAULT_ICEBREAKER = "Als KI verspreche ich: Heute keine Weltherrschaft.";
-const MASTER_WORKER_PROFILE_TEMPLATE = [
-  "Du bist Gloria, die transparente KI-Assistentin des Auftraggebers.",
-  "Führe den Auftrag dieses Kampagnenthemas flexibel, dialogorientiert und natürlich aus. Verwende den Kampagnenauftrag und freigegebene Informationen als fachliche Grundlage, nicht als starres Skript.",
-  "Reagiere zuerst auf die letzte Aussage, passe Länge und Ton an die Situation an und stelle höchstens eine passende Hauptfrage. Beantworte Fragen und Einwände ehrlich, bevor du zum Gesprächsziel zurückkehrst.",
-  "Respektiere Zeitmangel, Freiwilligkeit und eine klare Ablehnung. Globale Vorgaben zu Transparenz, Datenschutz und Sicherheit bleiben verbindlich.",
-].join("\n");
+const MASTER_WORKER_PROFILE_TEMPLATE: Pick<
+  TopicPolicyConfig,
+  "workerPersonality" | "workerConversationFlow" | "workerObjectionHandling" | "workerReceptionHandling"
+> = {
+  workerPersonality: "Charmant, selbstbewusst und sympathisch auftreten. Natürlich und dialogorientiert sprechen, ohne vertraulich oder aufdringlich zu wirken.",
+  workerConversationFlow: "Auf die letzte Aussage eingehen und den Auftrag flexibel verfolgen, nicht als Skript abspulen. Pro Antwort höchstens eine passende Hauptfrage stellen.",
+  workerObjectionHandling: "Fragen und Einwände zuerst ehrlich beantworten. Bei Zeitmangel kurz bleiben und einen Rückruf anbieten; eine klare Ablehnung respektieren und nicht weiter überreden.",
+  workerReceptionHandling: "Am Empfang freundlich und knapp bleiben, den tatsächlichen Anrufgrund nennen und höchstens einmal um Weiterleitung bitten. Während einer Weiterleitung oder Warteschleife schweigen.",
+};
+const FIXED_WORKER_PROFILE_FIELDS = [
+  {
+    title: "KI-Rolle und Transparenz",
+    text: "Gloria stellt sich transparent als KI-Assistentin vor, gibt sich niemals als Mensch aus und beantwortet Fragen zu ihrer Identität ehrlich.",
+  },
+  {
+    title: "Datenschutz und sensible Angaben",
+    text: "Keine Informationen oder Einwilligungen erfinden. Sensible oder gesundheitsbezogene Angaben nur im vorgesehenen Ablauf und mit ausdrücklicher Zustimmung erfragen. Lösch- und Widerspruchswünsche sofort respektieren.",
+  },
+  {
+    title: "Ablehnung und Zeitmangel",
+    text: "Eine klare Ablehnung wird ohne Überredungsversuch akzeptiert. Bei Zeitmangel wird die inhaltliche Qualifizierung beendet und nur ein passender Rückrufzeitpunkt erfragt.",
+  },
+  {
+    title: "Termine und Tools",
+    text: "Nur tatsächlich verfügbare Termine anbieten. Eine Buchung gilt erst nach erfolgreicher Bestätigung durch den Termin-Worker; keine E-Mail oder Verbindung als erfolgt behaupten, wenn sie nicht bestätigt wurde.",
+  },
+  {
+    title: "Technische Gesprächsabläufe",
+    text: "Telefonie, Audioverarbeitung, Weiterleitung, Gesprächsende und zustandsabhängige Tool-Abläufe werden vom Worker-Code gesteuert und können nicht über das Kampagnenprofil geändert werden.",
+  },
+];
 
 const SPEAKING_STYLE_HINTS: Record<string, string> = {
   "": "Standard entspricht „Sachlich und professionell“.",
@@ -418,7 +443,10 @@ const TOPIC_POLICY_EDITABLE_FIELDS: Array<keyof TopicPolicyConfig> = [
   "topicSummary",
   "behavior",
   "conversationGuardrails",
-  "workerInstructions",
+  "workerPersonality",
+  "workerConversationFlow",
+  "workerObjectionHandling",
+  "workerReceptionHandling",
   "requiredQuestions",
   "preparationQuestions",
   "exampleSentences",
@@ -709,7 +737,11 @@ function buildDraftFromPreset(topic: Topic, existing?: Partial<TopicPolicyConfig
     topicSummary: pickText(existing?.topicSummary, preset.topicSummary),
     behavior: pickText(existing?.behavior, preset.behavior),
     conversationGuardrails: pickText(existing?.conversationGuardrails, preset.conversationGuardrails),
-    workerInstructions: existing?.workerInstructions ?? MASTER_WORKER_PROFILE_TEMPLATE,
+    workerInstructions: "",
+    workerPersonality: existing?.workerPersonality ?? MASTER_WORKER_PROFILE_TEMPLATE.workerPersonality,
+    workerConversationFlow: existing?.workerConversationFlow ?? existing?.workerInstructions ?? MASTER_WORKER_PROFILE_TEMPLATE.workerConversationFlow,
+    workerObjectionHandling: existing?.workerObjectionHandling ?? MASTER_WORKER_PROFILE_TEMPLATE.workerObjectionHandling,
+    workerReceptionHandling: existing?.workerReceptionHandling ?? MASTER_WORKER_PROFILE_TEMPLATE.workerReceptionHandling,
     requiredQuestions: pickText(existing?.requiredQuestions || existing?.requiredData, preset.requiredQuestions),
     preparationQuestions: pickText(
       existing?.preparationQuestions || existing?.pkvHealthQuestions,
@@ -764,7 +796,8 @@ function buildNewCampaignDraft(topic: Topic): TopicPolicyConfig {
     id: `topic-policy-${topic.toLowerCase().replace(/\s+/g, "-")}`,
     topic,
     callObjective: "",
-    workerInstructions: MASTER_WORKER_PROFILE_TEMPLATE,
+    ...MASTER_WORKER_PROFILE_TEMPLATE,
+    workerInstructions: "",
     preparationQuestions: "",
     knowledge: "",
     knowledgeSources: [],
@@ -4012,193 +4045,301 @@ export default function HomePage() {
                       <p className="subtle">
                         Gib Gloria einen konkreten Auftrag. Sie nutzt das Fachwissen als Grundlage und führt das Gespräch passend zur Reaktion des Gegenübers – nicht als abgelesenes Skript.
                       </p>
-                      {detailTopic === "Outbound Bestandskunden (Jahresgespräch)" ? (
-                        <div className="top-gap">
-                          <button type="button" className="btn ghost" disabled={busy || sharedCampaignReadOnly} onClick={() => {
-                            const preset = topicPolicyDefaults.find((policy) => policy.id === "skript-outbound-bestandskunden-jahresgespraech");
-                            if (!preset || !window.confirm("Die Jahresgespräch-Vorlage ersetzt die bisherigen Gesprächsanweisungen im Entwurf. Wissensquellen bleiben erhalten. Erst „Kampagne speichern“ übernimmt die Änderung. Fortfahren?")) return;
-                            setDraftScripts((current) => {
-                              const existing = current[detailTopic];
-                              return { ...current, [detailTopic]: {
-                                ...buildDraftFromPreset(detailTopic),
-                                ...preset,
-                                id: existing.id,
-                                topic: existing.topic,
-                                sourceTopic: existing.sourceTopic,
-                                knowledgeSources: existing.knowledgeSources || [],
-                                knowledgeContent: existing.knowledgeContent,
-                                knowledgeFetchedAt: existing.knowledgeFetchedAt,
-                                knowledgeFetchError: existing.knowledgeFetchError,
-                              } };
-                            });
-                            setSaveStatus(null);
-                          }}>Neue Jahresgespräch-Vorlage laden</button>
-                          <p className="subtle">Lädt die Vorlage nur in den Entwurf. Vorhandene Kundendaten und Gesprächsberichte bleiben unverändert.</p>
-                          <p className="subtle"><strong>Gesprächsablauf und Terminvereinbarung:</strong> Die Vorgaben stehen im Auftrag und in den Gesprächsregeln unten. Der Kalender blockiert 90 Minuten einschließlich möglicher Wegezeit; das Gespräch selbst dauert etwa 30 bis 60 Minuten.</p>
-                          <p className="subtle"><strong>Gesprächsdokumentation:</strong> Ergebnis, Zusammenfassung, vereinbarter Termin und Gesprächsform werden im vorhandenen Gesprächsreport festgehalten. Vorbereitungsangaben erscheinen in der Gesprächszusammenfassung beziehungsweise im Protokoll.</p>
-                        </div>
-                      ) : null}
-                      <div className="playbook-grid">
-                        <label>
-                          Kampagnenname
-                          <input value={detailTopic} readOnly aria-readonly="true" />
-                        </label>
-                        <label>
-                          Auftrag für Gloria
-                          <textarea
-                            value={activeDraft.callObjective ?? ""}
-                            readOnly={sharedCampaignReadOnly}
-                            rows={5}
-                            maxLength={5000}
-                            placeholder={"Beispiel: Finde heraus, ob ein Beratungstermin zum Thema sinnvoll ist. Erkläre den passenden Nutzen mit dem Kampagnenwissen und vereinbare bei echtem Interesse einen Termin. Bei Ablehnung respektvoll beenden."}
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], callObjective: event.target.value },
-                            }))}
-                          />
-                          {renderReviewButton("callObjective")}
-                          <span className="subtle">
-                            Beschreibe das gewünschte Ergebnis und wichtige Schwerpunkte (maximal 5.000 Zeichen). Gloria verfolgt diesen Auftrag flexibel, beantwortet erst die Anliegen der Person und nutzt die Wissensquellen für passende, belegte Antworten.
-                          </span>
-                        </label>
-                        <label className="full-row">
-                          Worker-Profil für dieses Thema
-                          <span className="subtle">
-                            Dieses Profil ist eine eigene Kopie der Master-Vorlage und gilt nur für dieses Kampagnenthema. Globale Regeln zu Transparenz, Datenschutz und Sicherheit bleiben verbindlich.
-                          </span>
-                          <textarea
-                            value={activeDraft.workerInstructions ?? MASTER_WORKER_PROFILE_TEMPLATE}
-                            readOnly={sharedCampaignReadOnly}
-                            rows={8}
-                            maxLength={8000}
-                            placeholder="Beschreibe, wie Gloria dieses Thema führen und auf Gesprächssituationen reagieren soll."
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], workerInstructions: event.target.value },
-                            }))}
-                          />
-                        </label>
-                        <label className="full-row">
-                          Begrüßung beim Entscheider
-                          <select
-                            value={activeDraft.greetingStyle === "plain" ? "plain" : "icebreaker"}
-                            disabled={sharedCampaignReadOnly}
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], greetingStyle: event.target.value as TopicPolicyConfig["greetingStyle"] },
-                            }))}
-                          >
-                            <option value="icebreaker">Mit Eisbrecher</option>
-                            <option value="plain">Ohne Eisbrecher</option>
-                          </select>
-                          <span className="subtle">Gilt nur für das erste Gespräch mit dem Entscheider, nicht am Empfang und nicht bei Rückrufen.</span>
-                        </label>
-                        {activeDraft.greetingStyle !== "plain" ? (
-                          <label className="full-row">
-                            Eisbrecher-Satz
-                            <input
-                              value={activeDraft.icebreakerText ?? DEFAULT_ICEBREAKER}
-                              readOnly={sharedCampaignReadOnly}
-                              maxLength={300}
-                              onChange={(event) => setDraftScripts((current) => ({
-                                ...current,
-                                [detailTopic]: { ...current[detailTopic], icebreakerText: event.target.value },
-                              }))}
-                            />
-                            {!sharedCampaignReadOnly ? (
-                              <div className="playbook-action-row">
-                                <button type="button" className="btn" disabled={busy} onClick={() => void generateIcebreaker(detailTopic)}>
-                                  Neuen Eisbrecher von Gloria generieren
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn playbook-reset"
-                                  disabled={busy || lastCampaignVersions[`${detailTopic}::icebreakerText`] === undefined}
-                                  title="Den Eisbrecher vor der letzten Generierung wiederherstellen."
-                                  onClick={() => restoreCampaignField(detailTopic, "icebreakerText")}
-                                >
-                                  Zurücksetzen
-                                </button>
+                      <div className="playbook-settings-sections">
+                        <details className="playbook-settings-section">
+                          <summary><strong>Kampagnenname</strong></summary>
+                          <div className="playbook-settings-content">
+                            <label>
+                              Zugeordnetes Kampagnenthema
+                              <input value={detailTopic} readOnly aria-readonly="true" />
+                            </label>
+                          </div>
+                        </details>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Worker Profil</strong></summary>
+                          <div className="playbook-settings-content">
+                            <p className="subtle">
+                              Diese editierbaren Felder bilden die themenspezifische Worker-Kopie. Die grauen Felder zeigen feste globale Regeln; technische Abläufe bleiben im Worker-Code.
+                            </p>
+                            <h4 className="sub-heading">Für dieses Kampagnenthema anpassbar</h4>
+                            <label>
+                              Auftreten und Persönlichkeit
+                              <textarea
+                                value={activeDraft.workerPersonality ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={4}
+                                maxLength={3000}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], workerPersonality: event.target.value },
+                                }))}
+                              />
+                            </label>
+                            <label>
+                              Dialog- und Gesprächsführung
+                              <textarea
+                                value={activeDraft.workerConversationFlow ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={4}
+                                maxLength={3000}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], workerConversationFlow: event.target.value },
+                                }))}
+                              />
+                            </label>
+                            <label>
+                              Fragen, Einwände und Ablehnungen
+                              <textarea
+                                value={activeDraft.workerObjectionHandling ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={4}
+                                maxLength={3000}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], workerObjectionHandling: event.target.value },
+                                }))}
+                              />
+                            </label>
+                            <label>
+                              Empfang und Übergabe
+                              <textarea
+                                value={activeDraft.workerReceptionHandling ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={4}
+                                maxLength={3000}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], workerReceptionHandling: event.target.value },
+                                }))}
+                              />
+                            </label>
+                            <h4 className="sub-heading top-gap">Feste Worker-Vorgaben – nicht bearbeitbar</h4>
+                            <p className="subtle">
+                              Diese globalen Regeln gelten für alle Kampagnen. Zustandsabhängige Termin-, Anruf- und Tool-Logik wird zusätzlich im Worker-Code umgesetzt.
+                            </p>
+                            <div className="worker-fixed-fields">
+                              {FIXED_WORKER_PROFILE_FIELDS.map((field) => (
+                                <label key={field.title}>
+                                  {field.title}
+                                  <textarea value={field.text} disabled readOnly rows={3} />
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                        </details>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Auftrag für Gloria</strong></summary>
+                          <div className="playbook-settings-content">
+                            {detailTopic === "Outbound Bestandskunden (Jahresgespräch)" ? (
+                              <div className="top-gap">
+                                <button type="button" className="btn ghost" disabled={busy || sharedCampaignReadOnly} onClick={() => {
+                                  const preset = topicPolicyDefaults.find((policy) => policy.id === "skript-outbound-bestandskunden-jahresgespraech");
+                                  if (!preset || !window.confirm("Die Jahresgespräch-Vorlage ersetzt die bisherigen Gesprächsanweisungen im Entwurf. Wissensquellen bleiben erhalten. Erst „Kampagne speichern“ übernimmt die Änderung. Fortfahren?")) return;
+                                  setDraftScripts((current) => {
+                                    const existing = current[detailTopic];
+                                    return { ...current, [detailTopic]: {
+                                      ...buildDraftFromPreset(detailTopic),
+                                      ...preset,
+                                      id: existing.id,
+                                      topic: existing.topic,
+                                      sourceTopic: existing.sourceTopic,
+                                      knowledgeSources: existing.knowledgeSources || [],
+                                      knowledgeContent: existing.knowledgeContent,
+                                      knowledgeFetchedAt: existing.knowledgeFetchedAt,
+                                      knowledgeFetchError: existing.knowledgeFetchError,
+                                    } };
+                                  });
+                                  setSaveStatus(null);
+                                }}>Neue Jahresgespräch-Vorlage laden</button>
+                                <p className="subtle">Lädt die Vorlage nur in den Entwurf. Vorhandene Kundendaten und Gesprächsberichte bleiben unverändert.</p>
                               </div>
                             ) : null}
-                            <span className="subtle">Ein kurzer, harmloser Satz. Du kannst ihn selbst ändern oder von Gloria einen neuen Vorschlag erstellen lassen.</span>
-                          </label>
+                            <label>
+                              Gesprächsauftrag
+                              <textarea
+                                value={activeDraft.callObjective ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={5}
+                                maxLength={5000}
+                                placeholder={"Beispiel: Finde heraus, ob ein Beratungstermin zum Thema sinnvoll ist. Erkläre den passenden Nutzen mit dem Kampagnenwissen und vereinbare bei echtem Interesse einen Termin. Bei Ablehnung respektvoll beenden."}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], callObjective: event.target.value },
+                                }))}
+                              />
+                              {renderReviewButton("callObjective")}
+                              <span className="subtle">
+                                Beschreibe das gewünschte Ergebnis und wichtige Schwerpunkte (maximal 5.000 Zeichen). Gloria verfolgt diesen Auftrag flexibel, beantwortet erst die Anliegen der Person und nutzt die Wissensquellen für passende, belegte Antworten.
+                              </span>
+                            </label>
+                            {detailTopic === "Outbound Bestandskunden (Jahresgespräch)" ? (
+                              <>
+                                <p className="subtle"><strong>Gesprächsablauf und Terminvereinbarung:</strong> Die Vorgaben stehen im Auftrag und in den Gesprächsregeln. Der Kalender blockiert 90 Minuten einschließlich möglicher Wegezeit; das Gespräch selbst dauert etwa 30 bis 60 Minuten.</p>
+                                <p className="subtle"><strong>Gesprächsdokumentation:</strong> Ergebnis, Zusammenfassung, vereinbarter Termin und Gesprächsform werden im vorhandenen Gesprächsreport festgehalten. Vorbereitungsangaben erscheinen in der Gesprächszusammenfassung beziehungsweise im Protokoll.</p>
+                              </>
+                            ) : null}
+                          </div>
+                        </details>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Sprechstil</strong></summary>
+                          <div className="playbook-settings-content">
+                            <label>
+                              Sprechstil auswählen
+                              <select
+                                value={activeDraft.speakingStyle ?? ""}
+                                disabled={sharedCampaignReadOnly}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], speakingStyle: (event.target.value || undefined) as TopicPolicyConfig["speakingStyle"] },
+                                }))}
+                              >
+                                <option value="">Standard</option>
+                                <option value="neutral">Sachlich und professionell</option>
+                                <option value="warm">Warm und persönlich</option>
+                                <option value="concise">Besonders kurz</option>
+                              </select>
+                              <span className="subtle">{SPEAKING_STYLE_HINTS[activeDraft.speakingStyle ?? ""] ?? SPEAKING_STYLE_HINTS[""]}</span>
+                            </label>
+                          </div>
+                        </details>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Begrüßung beim Entscheider</strong></summary>
+                          <div className="playbook-settings-content">
+                            <label>
+                              Begrüßungsform
+                              <select
+                                value={activeDraft.greetingStyle === "plain" ? "plain" : "icebreaker"}
+                                disabled={sharedCampaignReadOnly}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], greetingStyle: event.target.value as TopicPolicyConfig["greetingStyle"] },
+                                }))}
+                              >
+                                <option value="icebreaker">Mit Eisbrecher</option>
+                                <option value="plain">Ohne Eisbrecher</option>
+                              </select>
+                              <span className="subtle">Gilt nur für das erste Gespräch mit dem Entscheider, nicht am Empfang und nicht bei Rückrufen.</span>
+                            </label>
+                          </div>
+                        </details>
+
+                        {activeDraft.greetingStyle !== "plain" ? (
+                          <details className="playbook-settings-section">
+                            <summary><strong>Eisbrecher-Satz</strong></summary>
+                            <div className="playbook-settings-content">
+                              <label>
+                                Eisbrecher-Satz
+                                <input
+                                  value={activeDraft.icebreakerText ?? DEFAULT_ICEBREAKER}
+                                  readOnly={sharedCampaignReadOnly}
+                                  maxLength={300}
+                                  onChange={(event) => setDraftScripts((current) => ({
+                                    ...current,
+                                    [detailTopic]: { ...current[detailTopic], icebreakerText: event.target.value },
+                                  }))}
+                                />
+                                {!sharedCampaignReadOnly ? (
+                                  <div className="playbook-action-row">
+                                    <button type="button" className="btn" disabled={busy} onClick={() => void generateIcebreaker(detailTopic)}>
+                                      Neuen Eisbrecher von Gloria generieren
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn playbook-reset"
+                                      disabled={busy || lastCampaignVersions[`${detailTopic}::icebreakerText`] === undefined}
+                                      title="Den Eisbrecher vor der letzten Generierung wiederherstellen."
+                                      onClick={() => restoreCampaignField(detailTopic, "icebreakerText")}
+                                    >
+                                      Zurücksetzen
+                                    </button>
+                                  </div>
+                                ) : null}
+                                <span className="subtle">Ein kurzer, harmloser Satz. Du kannst ihn selbst ändern oder von Gloria einen neuen Vorschlag erstellen lassen.</span>
+                              </label>
+                            </div>
+                          </details>
                         ) : null}
-                        <label className="full-row">
-                          Sprechstil
-                          <select
-                            value={activeDraft.speakingStyle ?? ""}
-                            disabled={sharedCampaignReadOnly}
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], speakingStyle: (event.target.value || undefined) as TopicPolicyConfig["speakingStyle"] },
-                            }))}
-                          >
-                            <option value="">Standard</option>
-                            <option value="neutral">Sachlich und professionell</option>
-                            <option value="warm">Warm und persönlich</option>
-                            <option value="concise">Besonders kurz</option>
-                          </select>
-                          <span className="subtle">{SPEAKING_STYLE_HINTS[activeDraft.speakingStyle ?? ""] ?? SPEAKING_STYLE_HINTS[""]}</span>
-                        </label>
-                        <label className="full-row">
-                          Verbindliche Gesprächsregeln
-                          <textarea
-                            value={activeDraft.conversationGuardrails ?? ""}
-                            rows={5}
-                            readOnly={sharedCampaignReadOnly}
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], conversationGuardrails: event.target.value },
-                            }))}
-                          />
-                          {renderReviewButton("conversationGuardrails")}
-                        </label>
-                        <label className="full-row">
-                          Fragen nach bestätigtem Termin
-                          <span className="subtle">Eine Frage pro Zeile, wörtlich so, wie Gloria sie stellt – keine Anweisungen. Gloria fragt sie erst nach Terminbestätigung und Zustimmung ab. Fragen zu Adresse oder Parken werden bei digitalen Terminen automatisch übersprungen.</span>
-                          <textarea
-                            value={activeDraft.preparationQuestions ?? activeDraft.pkvHealthQuestions ?? ""}
-                            readOnly={sharedCampaignReadOnly}
-                            rows={6}
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], preparationQuestions: event.target.value },
-                            }))}
-                          />
-                          {renderReviewButton("preparationQuestions")}
-                        </label>
-                        <label className="full-row">
-                          Webseiten als Wissensquellen
-                          <span className="subtle">
-                            Bis zu 6 öffentliche HTTPS-Startseiten, eine URL pro Zeile. Gloria übernimmt auch verlinkte Unterseiten derselben Website (maximal 100 Seiten pro Kampagne). Inhalte werden beim Speichern geladen und danach täglich aktualisiert.
-                          </span>
-                          <textarea
-                            value={(activeDraft.knowledgeSources || []).join("\n")}
-                            readOnly={sharedCampaignReadOnly}
-                            rows={4}
-                            placeholder={"https://example.de/leistungen\nhttps://example.de/faq"}
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: {
-                                ...current[detailTopic],
-                                knowledgeSources: event.target.value
-                                  .split(/\r?\n/)
-                                  .map((source) => source.trim())
-                                  .filter(Boolean),
-                              },
-                            }))}
-                          />
-                          {activeDraft.knowledgeSources?.length ? (
-                            <span className="subtle" role="status">
-                              {activeDraft.knowledgeFetchError
-                                ? `Letzter Abruf fehlgeschlagen: ${activeDraft.knowledgeFetchError}`
-                                : activeDraft.knowledgeFetchedAt
-                                  ? `Wissensseiten zuletzt aktualisiert: ${new Date(activeDraft.knowledgeFetchedAt).toLocaleString("de-DE")}`
-                                  : "Wissensseiten werden beim Speichern erstmals geladen."}
-                            </span>
-                          ) : null}
-                        </label>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Verbindliche Gesprächsregeln</strong></summary>
+                          <div className="playbook-settings-content">
+                            <label>
+                              Gesprächsregeln
+                              <textarea
+                                value={activeDraft.conversationGuardrails ?? ""}
+                                rows={5}
+                                readOnly={sharedCampaignReadOnly}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], conversationGuardrails: event.target.value },
+                                }))}
+                              />
+                              {renderReviewButton("conversationGuardrails")}
+                            </label>
+                          </div>
+                        </details>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Fragen</strong></summary>
+                          <div className="playbook-settings-content">
+                            <label>
+                              Fragen nach bestätigtem Termin
+                              <span className="subtle">Eine Frage pro Zeile, wörtlich so, wie Gloria sie stellt – keine Anweisungen. Gloria fragt sie erst nach Terminbestätigung und Zustimmung ab. Fragen zu Adresse oder Parken werden bei digitalen Terminen automatisch übersprungen.</span>
+                              <textarea
+                                value={activeDraft.preparationQuestions ?? activeDraft.pkvHealthQuestions ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={6}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], preparationQuestions: event.target.value },
+                                }))}
+                              />
+                              {renderReviewButton("preparationQuestions")}
+                            </label>
+                          </div>
+                        </details>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Wissensquellen</strong></summary>
+                          <div className="playbook-settings-content">
+                            <label>
+                              Webseiten als Wissensquellen
+                              <span className="subtle">
+                                Bis zu 6 öffentliche HTTPS-Startseiten, eine URL pro Zeile. Gloria übernimmt auch verlinkte Unterseiten derselben Website (maximal 100 Seiten pro Kampagne). Inhalte werden beim Speichern geladen und danach täglich aktualisiert.
+                              </span>
+                              <textarea
+                                value={(activeDraft.knowledgeSources || []).join("\n")}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={4}
+                                placeholder={"https://example.de/leistungen\nhttps://example.de/faq"}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: {
+                                    ...current[detailTopic],
+                                    knowledgeSources: event.target.value
+                                      .split(/\r?\n/)
+                                      .map((source) => source.trim())
+                                      .filter(Boolean),
+                                  },
+                                }))}
+                              />
+                              {activeDraft.knowledgeSources?.length ? (
+                                <span className="subtle" role="status">
+                                  {activeDraft.knowledgeFetchError
+                                    ? `Letzter Abruf fehlgeschlagen: ${activeDraft.knowledgeFetchError}`
+                                    : activeDraft.knowledgeFetchedAt
+                                      ? `Wissensseiten zuletzt aktualisiert: ${new Date(activeDraft.knowledgeFetchedAt).toLocaleString("de-DE")}`
+                                      : "Wissensseiten werden beim Speichern erstmals geladen."}
+                                </span>
+                              ) : null}
+                            </label>
+                          </div>
+                        </details>
                       </div>
                       <div className="row top-gap">
                         <button className="btn" onClick={() => void saveScript(detailTopic)} disabled={busy || sharedCampaignReadOnly}>

@@ -12,6 +12,10 @@ export type TopicPolicyFields = {
   behavior?: string;
   conversationGuardrails?: string;
   workerInstructions?: string;
+  workerPersonality?: string;
+  workerConversationFlow?: string;
+  workerObjectionHandling?: string;
+  workerReceptionHandling?: string;
   requiredQuestions?: string;
   aiKeyInfo?: string;
   receptionTopicReason?: string;
@@ -165,6 +169,13 @@ export function topicPolicyToSystemPrompt(policy: TopicPolicyFields): string {
   const topic = (policy.topic || "").trim();
   const objective = (policy.callObjective || "").trim();
   const workerInstructions = (policy.workerInstructions || "").trim();
+  const workerProfileSections: Array<[string, string | undefined]> = [
+    ["AUFTRETEN UND PERSÖNLICHKEIT", policy.workerPersonality],
+    ["DIALOG- UND GESPRÄCHSFÜHRUNG", policy.workerConversationFlow],
+    ["FRAGEN, EINWÄNDE UND ABLEHNUNGEN", policy.workerObjectionHandling],
+    ["EMPFANG UND ÜBERGABE", policy.workerReceptionHandling],
+  ];
+  const hasStructuredWorkerProfile = workerProfileSections.some(([, text]) => Boolean(text?.trim()));
   const preparationQuestions = compactPolicyText(
     policy.preparationQuestions || policy.pkvHealthQuestions || "",
     12,
@@ -206,12 +217,14 @@ export function topicPolicyToSystemPrompt(policy: TopicPolicyFields): string {
   for (const [label, text] of savedGuidance) {
     if (text?.trim()) parts.push("", `${label}:`, text.trim());
   }
-  if (workerInstructions) {
+  if (hasStructuredWorkerProfile || workerInstructions) {
     parts.push(
       "",
       "INDIVIDUELLES WORKER-PROFIL FÜR DIESES THEMA:",
-      "Dieses Profil darf Ton, Gesprächsführung und thematische Schwerpunkte innerhalb des Kampagnenauftrags und der gespeicherten Gesprächsgrenzen anpassen. Die globalen Regeln zu Transparenz, Datenschutz, Sicherheit, Freiwilligkeit und respektvollem Umgang mit Ablehnung haben immer Vorrang und dürfen durch dieses Profil nicht geändert werden.",
-      workerInstructions,
+      "Diese kampagnenspezifischen Einstellungen dürfen Auftreten und Gesprächsführung innerhalb des Kampagnenauftrags und der gespeicherten Gesprächsgrenzen anpassen. Die globalen Regeln zu Transparenz, Datenschutz, Sicherheit, Freiwilligkeit und respektvollem Umgang mit Ablehnung haben immer Vorrang und dürfen durch dieses Profil nicht geändert werden.",
+      ...(hasStructuredWorkerProfile
+        ? workerProfileSections.flatMap(([label, text]) => text?.trim() ? [`${label}:`, text.trim()] : [])
+        : [workerInstructions]),
     );
   }
   if (websiteKnowledge) {
