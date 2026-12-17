@@ -221,6 +221,10 @@ export interface TopicPolicyConfig {
   id: string;
   topic: Topic;
   sourceTopic?: Topic;
+  /** Intended audience for this campaign. */
+  targetAudience?: string;
+  /** Product, offer, or advisory concept that supports this campaign. */
+  productConcept?: string;
   /**
    * Worum es im Thema fachlich geht, welchen Nutzen der Interessent davon hat
    * und wie Gloria das Thema inhaltlich einordnet.

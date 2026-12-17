@@ -5,6 +5,8 @@ export type TopicPolicyFields = {
   topic?: string;
   sourceTopic?: string;
   callObjective?: string;
+  targetAudience?: string;
+  productConcept?: string;
   opener?: string;
   discovery?: string;
   objectionHandling?: string;
@@ -168,6 +170,8 @@ const SPEAKING_STYLE_RULES: Record<string, string> = {
 export function topicPolicyToSystemPrompt(policy: TopicPolicyFields): string {
   const topic = (policy.topic || "").trim();
   const objective = (policy.callObjective || "").trim();
+  const targetAudience = (policy.targetAudience || "").trim();
+  const productConcept = (policy.productConcept || "").trim();
   const workerInstructions = (policy.workerInstructions || "").trim();
   const workerProfileSections: Array<[string, string | undefined]> = [
     ["AUFTRETEN UND PERSÖNLICHKEIT", policy.workerPersonality],
@@ -184,7 +188,7 @@ export function topicPolicyToSystemPrompt(policy: TopicPolicyFields): string {
   const websiteKnowledge = (policy.knowledgeContent || "").trim().slice(0, 80_000);
   const sources = (policy.knowledgeSources || []).filter((source) => source.trim());
 
-  if (!topic && !objective && !preparationQuestions && !websiteKnowledge) return "";
+  if (!topic && !objective && !targetAudience && !productConcept && !preparationQuestions && !websiteKnowledge) return "";
 
   const parts = [
     "KAMPAGNENKONTEXT FÜR DIESES GESPRÄCH:",
@@ -199,6 +203,22 @@ export function topicPolicyToSystemPrompt(policy: TopicPolicyFields): string {
       "AUFTRAG FÜR GLORIA:",
       objective,
       "AUFTRAGSTREUE: Dieser vollständige Auftrag bestimmt den tatsächlichen Gesprächsanlass, die fachlichen Schritte und das Ziel bei jedem Anruf, auch bei Testanrufen und Rückrufen. Der Kampagnenname ist nur eine interne Zuordnung, kein vorgegebener gesprochener Anlass. Verwende die im Auftrag gewählte Themenbezeichnung und ersetze oder verenge sie nicht durch den Kampagnennamen oder ein Versicherungsprodukt. Arbeite die vorgesehenen Schritte im Dialog ab, ohne bereits beantwortete Fragen zu wiederholen. Bei Rückrufen berücksichtige den bisherigen Stand. Kundenfragen und Einwände zuerst beantworten, danach bei passender Gelegenheit zum noch offenen Auftrag zurückkehren. Zustimmung, Datenschutz, Zeitmangel und klare Ablehnung bleiben vorrangig.",
+    );
+  }
+  if (targetAudience) {
+    parts.push(
+      "",
+      "ZIELGRUPPE:",
+      targetAudience,
+      "Nutze die Zielgruppe nur als allgemeinen Relevanzkontext. Unterstelle der angerufenen Person keine persönlichen Eigenschaften oder einen Versicherungsstatus.",
+    );
+  }
+  if (productConcept) {
+    parts.push(
+      "",
+      "PRODUKT- ODER ANGEBOTSKONZEPT:",
+      productConcept,
+      "Erkläre diese Angaben nur so weit, wie sie zum Gespräch passen. Erfinde keine Leistungsdetails, individuellen Empfehlungen oder Zusagen.",
     );
   }
   const savedGuidance: Array<[string, string | undefined]> = [

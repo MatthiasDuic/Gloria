@@ -23,9 +23,13 @@ test("accepts administrator-created campaign topics without a code change", () =
   const result = TopicPolicyPayloadSchema.safeParse({
     topic: "Jahresgespräch für Firmenkunden",
     callObjective: "Einen Betreuungstermin vereinbaren.",
+    targetAudience: "Bestandskunden mit Beratungsbedarf.",
+    productConcept: "Persönliche Jahresgespräche zur aktuellen Lebenssituation.",
   });
 
   assert.equal(result.success, true);
+  assert.equal(TOPIC_POLICY_JSON_SCHEMA_V1.properties.targetAudience.maxLength, 2000);
+  assert.equal(TOPIC_POLICY_JSON_SCHEMA_V1.properties.productConcept.maxLength, 5000);
 });
 
 test("rejects empty or oversized campaign topic names", () => {
