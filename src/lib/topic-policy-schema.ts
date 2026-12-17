@@ -6,6 +6,8 @@ export const TopicPolicyPayloadSchema = z
     id: z.string().optional(),
     topic: z.string().trim().min(1).max(120).optional(),
     callObjective: z.string().max(5000).optional(),
+    targetAudience: z.string().max(2000).optional(),
+    productConcept: z.string().max(5000).optional(),
     knowledgeSources: z.array(z.string().trim().min(1).max(2048)).max(6).optional(),
     topicSummary: z.string().optional(),
     behavior: z.string().optional(),
@@ -63,6 +65,16 @@ export const TOPIC_POLICY_JSON_SCHEMA_V1 = {
     callObjective: {
       type: "string",
       description: "Der konkrete Auftrag für Gloria: gewünschtes Ergebnis, wichtige Schwerpunkte und gewünschtes Vorgehen.",
+      maxLength: 5000,
+    },
+    targetAudience: {
+      type: "string",
+      description: "Für wen das Angebot relevant ist. Keine persönlichen Eigenschaften einzelner Gesprächspartner daraus ableiten.",
+      maxLength: 2000,
+    },
+    productConcept: {
+      type: "string",
+      description: "Produkt-, Angebots- oder Beratungskonzept als fachlicher Hintergrund für Gloria.",
       maxLength: 5000,
     },
     knowledgeSources: {

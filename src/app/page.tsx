@@ -361,8 +361,13 @@ function pickText(value: string | undefined, fallback?: string) {
   return fallback ?? "";
 }
 
+const LEGACY_PKV_CALL_OBJECTIVE =
+  "Kein Schnellabschluss. Einen kurzen Kennenlern- und Analyse-Termin beim Interessenten vor Ort mit Herrn Duic vereinbaren. Im ersten Termin wird der Ist-Zustand aufgenommen, die Beitragsentwicklung anhand personenbezogener Daten und historischer Werte bis zum Ruhestand hochgerechnet und das weitere Vorgehen eingeordnet. Danach folgen Konzeptvorstellung und erst im dritten Termin Abschluss und offene Fragen.";
+
 const TOPIC_POLICY_EDITABLE_FIELDS: Array<keyof TopicPolicyConfig> = [
   "callObjective",
+  "targetAudience",
+  "productConcept",
   "topicSummary",
   "behavior",
   "conversationGuardrails",
@@ -454,6 +459,9 @@ function getRecommendedTopicPolicyPreset(topic: Topic): Partial<TopicPolicyConfi
 
   if (normalized === "private krankenversicherung") {
     return {
+      callObjective: "Vereinbare bei echtem Interesse einen unverbindlichen Kennenlern- und Analyse-Termin vor Ort mit Herrn Duic. Erkläre den persönlichen Nutzen kurz und transparent. Keine individuelle Beratung oder Abschluss am Telefon.",
+      targetAudience: "Privat Krankenversicherte, für die die langfristige Beitragsentwicklung und Bezahlbarkeit im Ruhestand relevant sind. Den Versicherungsstatus nicht unterstellen; bei gesetzlich Versicherten keine PKV-Beratung aufdrängen.",
+      productConcept: "Drei Schritte: 1) Kennenlernen, Ist-Zustand aufnehmen und Beitragsentwicklung anhand persönlicher Daten und historischer Werte bis zum Ruhestand einordnen. 2) Ein individuelles Konzept mit möglichen Ansätzen wie Tarifprüfung, Altersrückstellungen und Beitragsentlastung vorstellen; steuerliche Aspekte nur prüfen, nicht versprechen. 3) Offene Fragen klären und über das weitere Vorgehen entscheiden. Keine Garantie oder Abschlusszusage.",
       topicSummary: [
         "Es geht darum, dem Interessenten greifbar zu machen, wie sich seine Krankenversicherungsbeitraege in den naechsten Jahren entwickeln koennen und welche Optionen es fuer mehr Planbarkeit gibt.",
         "Der Nutzen des Termins ist keine Produktshow, sondern eine persoenliche Einordnung mit eigener Zahl, Zehn-Jahres-Blick und klaren Handlungsoptionen.",
@@ -645,11 +653,17 @@ function getRecommendedTopicPolicyPreset(topic: Topic): Partial<TopicPolicyConfi
 
 function buildDraftFromPreset(topic: Topic, existing?: Partial<TopicPolicyConfig>): TopicPolicyConfig {
   const preset = getRecommendedTopicPolicyPreset(topic);
+  const isLegacyPkvObjective =
+    topic === "private Krankenversicherung" && existing?.callObjective === LEGACY_PKV_CALL_OBJECTIVE;
 
   return {
     id: existing?.id || `topic-policy-${topic.toLowerCase().replace(/\s+/g, "-")}`,
     topic,
-    callObjective: pickText(existing?.callObjective, preset.callObjective),
+    callObjective: isLegacyPkvObjective
+      ? pickText(preset.callObjective)
+      : pickText(existing?.callObjective, preset.callObjective),
+    targetAudience: pickText(existing?.targetAudience, preset.targetAudience),
+    productConcept: pickText(existing?.productConcept, preset.productConcept),
     topicSummary: pickText(existing?.topicSummary, preset.topicSummary),
     behavior: pickText(existing?.behavior, preset.behavior),
     conversationGuardrails: pickText(existing?.conversationGuardrails, preset.conversationGuardrails),
@@ -1950,6 +1964,8 @@ export default function HomePage() {
       id: draft.id,
       topic: draft.topic,
       callObjective: draft.callObjective || "",
+      targetAudience: draft.targetAudience || "",
+      productConcept: draft.productConcept || "",
       topicSummary: draft.topicSummary || "",
       behavior: draft.behavior || "",
       conversationGuardrails: draft.conversationGuardrails || "",
@@ -3712,6 +3728,40 @@ export default function HomePage() {
                           />
                           <span className="subtle">
                             Beschreibe das gewünschte Ergebnis und wichtige Schwerpunkte (maximal 5.000 Zeichen). Gloria verfolgt diesen Auftrag flexibel, beantwortet erst die Anliegen der Person und nutzt die Wissensquellen für passende, belegte Antworten.
+                          </span>
+                        </label>
+                        <label>
+                          Zielgruppe
+                          <textarea
+                            value={activeDraft.targetAudience ?? ""}
+                            readOnly={sharedCampaignReadOnly}
+                            rows={3}
+                            maxLength={2000}
+                            placeholder="Für wen ist das Angebot besonders relevant? Keine Eigenschaften einzelner Personen unterstellen."
+                            onChange={(event) => setDraftScripts((current) => ({
+                              ...current,
+                              [detailTopic]: { ...current[detailTopic], targetAudience: event.target.value },
+                            }))}
+                          />
+                          <span className="subtle">
+                            Beschreibe die passende Zielgruppe allgemein, nicht einzelne angerufene Personen.
+                          </span>
+                        </label>
+                        <label>
+                          Produkt- oder Angebotskonzept
+                          <textarea
+                            value={activeDraft.productConcept ?? ""}
+                            readOnly={sharedCampaignReadOnly}
+                            rows={5}
+                            maxLength={5000}
+                            placeholder="Welche Leistung oder welches Konzept steht dahinter? Was ist enthalten und was sollte Gloria nicht versprechen?"
+                            onChange={(event) => setDraftScripts((current) => ({
+                              ...current,
+                              [detailTopic]: { ...current[detailTopic], productConcept: event.target.value },
+                            }))}
+                          />
+                          <span className="subtle">
+                            Hinterlege die fachlichen Eckpunkte, auf die Gloria sich bei passenden Fragen stützen kann.
                           </span>
                         </label>
                         <label className="full-row">

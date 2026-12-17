@@ -53,6 +53,20 @@ test("treats the campaign objective as Gloria's task and uses website knowledge 
   assert.doesNotMatch(prompt, /Topic Policy|Fragenkatalog abzuspulen/);
 });
 
+test("adds audience and offer concept as separate campaign context", () => {
+  const prompt = topicPolicyToSystemPrompt({
+    topic: "private Krankenversicherung",
+    callObjective: "Einen unverbindlichen Kennenlerntermin vereinbaren.",
+    targetAudience: "Privat Krankenversicherte mit Interesse an langfristiger Beitragsplanung.",
+    productConcept: "Drei Schritte: Analyse, individuelles Konzept und Klärung offener Fragen.",
+  });
+
+  assert.match(prompt, /ZIELGRUPPE:\nPrivat Krankenversicherte/);
+  assert.match(prompt, /PRODUKT- ODER ANGEBOTSKONZEPT:\nDrei Schritte/);
+  assert.match(prompt, /Unterstelle der angerufenen Person keine persönlichen Eigenschaften/);
+  assert.match(prompt, /Erfinde keine Leistungsdetails/);
+});
+
 test("keeps a detailed campaign assignment in the model context", () => {
   const task = `${"Wichtiger Kampagnenauftrag. ".repeat(80)}Besonderen Schwerpunkt auf die Terminvorbereitung legen.`;
   const prompt = topicPolicyToSystemPrompt({ topic: "Service", callObjective: task });
@@ -151,4 +165,24 @@ test("annual-review default passes its rules and three optional preparation ques
   assert.equal(farewell.state.stage, "completed");
   assert.match(farewell.speechText || "", /am Montag um zehn Uhr/);
   assert.doesNotMatch(farewell.speechText || "", /erhalten.*E-Mail|Link/i);
+});
+
+test("PKV default keeps the objective concise and stores audience and concept separately", () => {
+  const policies = JSON.parse(readFileSync(new URL("../../data/topic-policies.json", import.meta.url), "utf8")) as Array<{
+    id: string;
+    topic: string;
+    callObjective?: string;
+    targetAudience?: string;
+    productConcept?: string;
+  }>;
+  const policy = policies.find((entry) => entry.id === "skript-pkv");
+
+  assert.ok(policy);
+  assert.ok((policy.callObjective || "").length < 300);
+  assert.match(policy.targetAudience || "", /Privat Krankenversicherte/);
+  assert.match(policy.productConcept || "", /historischer Werte bis zum Ruhestand/);
+  const prompt = topicPolicyToSystemPrompt(policy);
+  assert.match(prompt, /AUFTRAG FÜR GLORIA:[\s\S]*Vereinbare bei echtem Interesse/);
+  assert.match(prompt, /ZIELGRUPPE:[\s\S]*Privat Krankenversicherte/);
+  assert.match(prompt, /PRODUKT- ODER ANGEBOTSKONZEPT:[\s\S]*historischer Werte bis zum Ruhestand/);
 });
