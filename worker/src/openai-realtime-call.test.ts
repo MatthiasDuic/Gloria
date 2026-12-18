@@ -42,7 +42,7 @@ import test from "node:test";
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { buildGatekeeperIntro, buildGatekeeperTopicInstruction, buildGatekeeperTransferRequest, hasDeterministicGatekeeperTopic } from "./openai-realtime-call.js";
 import { buildAiIdentityAnswer, planInterruptedOpening, buildDataSourceAnswer, buildDecisionMakerIdentity, buildOptOutFarewell, buildOwnerAffiliation, DATA_SOURCE_LIST_OFFER } from "./openai-realtime-call.js";
-import { buildDecisionMakerIntro, buildDecisionMakerIntroInstructions, buildDecisionMakerOpening, buildDecisionMakerTopicQuestion, buildNoStrategyAcknowledgementInstruction, buildPkvAppointmentDetailsAnswer, buildPkvCostIncreaseFollowup, buildRealtimeInstructions, buildRealtimeResponseInstructions, buildRequiredContributionProjection, buildSituationalReactionInstruction, getRequiredContributionStep, hasRequestedHumanTransfer, hasAffirmedAssistantEndQuestion, isLikelyIncompleteAssistantTurn, isLikelyNoiseTranscript, isNoStrategyAnswer, isSyntheticTranscriptionPrompt, notifyCallAction, openAiAudioFormat, OPENAI_REALTIME_INPUT_NOISE_REDUCTION, shouldOfferBasicInfoEmailAfterAppointmentRejection, shouldRecoverInterruptedBargeIn } from "./openai-realtime-call.js";
+import { buildAnnualReviewDetailsAnswer, buildDecisionMakerIntro, buildDecisionMakerIntroInstructions, buildDecisionMakerOpening, buildDecisionMakerTopicQuestion, buildNoStrategyAcknowledgementInstruction, buildPkvAppointmentDetailsAnswer, buildPkvCostIncreaseFollowup, buildRealtimeInstructions, buildRealtimeResponseInstructions, buildRequiredContributionProjection, buildSituationalReactionInstruction, getRequiredContributionStep, hasRequestedHumanTransfer, hasAffirmedAssistantEndQuestion, isLikelyIncompleteAssistantTurn, isLikelyNoiseTranscript, isNoStrategyAnswer, isSyntheticTranscriptionPrompt, notifyCallAction, openAiAudioFormat, OPENAI_REALTIME_INPUT_NOISE_REDUCTION, shouldOfferBasicInfoEmailAfterAppointmentRejection, shouldRecoverInterruptedBargeIn } from "./openai-realtime-call.js";
 import { shouldRetryElevenLabsStream } from "./elevenlabs-tts.js";
 import { isSuppliedAppointmentSlot } from "./appointment-controller.js";
 import { newContext } from "./state.js";
@@ -1533,6 +1533,9 @@ test("annual-review instructions avoid the unrelated sales pitch and unverified 
   const ctx = newContext({ callSid: "annual", streamSid: "annual", topic, appointmentMode: "Microsoft Teams" });
   const instructions = buildRealtimeInstructions(ctx);
   assert.match(instructions, /JAHRESGESPRÄCH:/);
+  assert.match(instructions, /STRIKTER ABLAUF/);
+  assert.match(instructions, /keine Verkaufspräsentation/);
+  assert.match(buildAnnualReviewDetailsAnswer(), /keine?n? Verkaufsgespräch|kein Verkaufsgespräch/i);
   assert.match(instructions, /Bereits gewählte Gesprächsform: Microsoft Teams/);
   assert.doesNotMatch(instructions, /KONZEPT VOR TERMIN:/);
   assert.doesNotMatch(instructions, /Kündige an, dass der Kunde die Terminbestätigung per E-Mail erhält/);

@@ -193,6 +193,14 @@ export function buildPkvAppointmentDetailsAnswer(userText: string): string | und
   return "Im kurzen Orientierungsgespräch geht es zunächst darum, Ihre persönliche Gesundheitskosten-Situation einzuordnen und zu verstehen, wie sich die Belastung bis zum Ruhestand entwickeln kann. Herr Duic erklärt danach transparent seinen Ansatz und zeigt, welche allgemeinen Möglichkeiten grundsätzlich in Betracht kommen; konkrete Empfehlungen gibt es erst nach Prüfung Ihrer Situation im Termin. Es ist unverbindlich und kein Abschlussgespräch.";
 }
 
+export function buildAnnualReviewDetailsAnswer(): string {
+  return "Das persönliche Jahresgespräch dient Ihrer langfristigen Betreuung. Herr Duic nimmt sich dafür etwa 30 bis 60 Minuten und bespricht mit Ihnen offene Fragen, Veränderungen oder Anliegen zu bestehenden Verträgen oder Ihrer Absicherung. Sie können eigene Themen mitbringen. Es ist kein Verkaufsgespräch und kein Abschlusszwang.";
+}
+
+export function isAnnualReviewAffirmative(userText: string): boolean {
+  return /^(?:ja|ja gerne|gerne|passt|passt kurz|ja das passt|ja das ist gut|klar|okay|ok)\b[.!?]*$/i.test(userText.trim());
+}
+
 function requiresPkvProjection(ctx: CallContext): boolean {
   if (ctx.topicKind !== "pkv" || isShortPkvTopic(ctx.policyTopic || ctx.topic)) return false;
   if (/(?:zehn[- ]jahres|zehn\s+jahre|10[- ]jahre)/i.test(ctx.callObjective || "")) return true;
@@ -587,7 +595,7 @@ export function buildRealtimeInstructions(ctx: CallContext): string {
   });
 
   if (annualReview) {
-    parts.push("JAHRESGESPRÄCH: Betone persönliche Betreuung und Service statt Verkauf. Erkläre das Jahresgespräch kurz und frage nach Interesse. Nenne eine Gesprächsdauer von ungefähr 30 bis 60 Minuten. Bei klarer Ablehnung freundlich beenden; bei Zeitmangel nur mit Zustimmung einen Rückruf vereinbaren. Keine Gesundheitsdetails oder detaillierten Finanzdaten erfragen. Bei Interesse frage zuerst, ob das Gespräch persönlich beim Kunden vor Ort oder digital per Microsoft Teams stattfinden soll, dann nach der Zeitpräferenz. Nenne höchstens zwei tatsächlich freie Termine. Sage vor erfolgreicher Buchung nicht, dass der Termin reserviert oder bestätigt ist, und frage vorher keine Vorbereitungsdaten oder E-Mail-Adresse ab. Versprich keinen E-Mail-Versand oder Teams-Link. Stelle Vorbereitungsfragen nur nach erfolgreicher Buchung und ausdrücklicher Zustimmung.");
+    parts.push("JAHRESGESPRÄCH: STRIKTER ABLAUF. Begrüße den Kunden und stelle dich transparent als KI-Assistentin vor. Im nächsten Schritt erkläre den konkreten Anlass: Es geht um ein persönliches Jahresgespräch zur langfristigen Betreuung, zu offenen Fragen, Veränderungen und bestehenden Verträgen oder zur aktuellen Absicherung. Betone ausdrücklich, dass es keine Verkaufspräsentation und kein Abschlusszwang ist. Erst danach frage nach Interesse oder führe bei Interesse zur Terminwahl. Beantworte eine konkrete Frage zum Ablauf sofort mit diesem Inhalt; stelle danach höchstens eine kurze Frage nach Interesse oder Gesprächsform. Bei einer Zustimmung nach der Vorstellung erkläre kurz den Ablauf und frage dann nach persönlichem oder digitalem Termin. Nenne eine Gesprächsdauer von ungefähr 30 bis 60 Minuten. Bei klarer Ablehnung freundlich beenden; bei Zeitmangel nur mit Zustimmung einen Rückruf vereinbaren. Keine Gesundheitsdetails oder detaillierten Finanzdaten erfragen. Bei Interesse frage zuerst, ob das Gespräch persönlich beim Kunden vor Ort oder digital per Microsoft Teams stattfinden soll, dann nach der Zeitpräferenz. Nenne höchstens zwei tatsächlich freie Termine. Sage vor erfolgreicher Buchung nicht, dass der Termin reserviert oder bestätigt ist, und frage vorher keine Vorbereitungsdaten oder E-Mail-Adresse ab. Versprich keinen E-Mail-Versand oder Teams-Link. Stelle Vorbereitungsfragen nur nach erfolgreicher Buchung und ausdrücklicher Zustimmung.");
     if (ctx.appointmentMode) parts.push(`Bereits gewählte Gesprächsform: ${ctx.appointmentMode}. Frage nicht erneut danach, außer die Person ändert ihre Wahl.`);
   }
 
@@ -2085,6 +2093,19 @@ export async function handleOpenAiRealtimeTelnyxStream(
         return;
       }
       if (bookingInProgress) return;
+      if (annualReview && event.type === "customer_question") {
+        if (/\b(?:was wird|was genau|worum|ablauf|besprochen|besprechen|jahresgespräch|verkauf|interesse)\b/i.test(transcript)) {
+          requestDeterministicSpeech(`${buildAnnualReviewDetailsAnswer()} Wäre es für Sie grundsätzlich interessant, dafür einen Termin einzuplanen?`);
+          return;
+        }
+      }
+      if (annualReview && event.type === "answer") {
+        const lastAssistant = [...currentContext.transcript.slice(0, -1)].reverse().find((turn) => turn.role === "assistant")?.text || "";
+        if (isAnnualReviewAffirmative(transcript) && /\b(?:kurzen moment|passt es kurz|interessant|jahresgespräch)\b/i.test(lastAssistant)) {
+          requestDeterministicSpeech(`${buildAnnualReviewDetailsAnswer()} Möchten Sie das Gespräch persönlich beim Kunden vor Ort oder digital per Microsoft Teams?`);
+          return;
+        }
+      }
       const pkvAppointmentDetails = event.type === "customer_question" && currentContext.topicKind === "pkv" && !shortPkv
         ? buildPkvAppointmentDetailsAnswer(transcript)
         : undefined;
