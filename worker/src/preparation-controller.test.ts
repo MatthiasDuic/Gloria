@@ -278,6 +278,23 @@ test("stops immediately when the customer declines during the questions", () => 
   assert.match(transition.instruction, /nächste Frage/);
 });
 
+test("accepts natural refusals at every sensitive preparation question", () => {
+  for (const refusal of [
+    "Das möchte ich am Telefon nicht beantworten.",
+    "Auch dazu möchte ich keine Angabe machen.",
+    "Auch hier möchte ich keine Angabe machen.",
+  ]) {
+    let transition = beginPreparation(createPreparationState(policy), "Mittwoch um 11 Uhr", []);
+    transition = advancePreparation(transition.state, "Ja.", []);
+    transition = advancePreparation(transition.state, "Ich bin gesetzlich versichert.", []);
+    transition = advancePreparation(transition.state, "Bei der SBK.", []);
+    transition = advancePreparation(transition.state, "2. Mai 1987.", []);
+    transition = advancePreparation(transition.state, refusal, []);
+    assert.equal(transition.state.stage, "asking");
+    assert.match(transition.instruction, /nächste Frage|Gewicht|Behandlung|Diagnose/i);
+  }
+});
+
 test("repeats the current question when the answer does not fit", () => {
   let transition = beginPreparation(createPreparationState(policy), "Mittwoch um 11 Uhr", []);
   transition = advancePreparation(transition.state, "Ja.", []);

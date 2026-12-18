@@ -203,6 +203,7 @@ export function buildSituationalReactionInstruction(userText: string, followingT
   return [
     `Der Gesprächspartner hat gerade gesagt: "${userText.replace(/\s+/g, " ").trim()}"`,
     "Antworte jetzt nur mit einer kurzen, persönlichen Reaktion auf genau diese Aussage, passend zu deiner Persönlichkeit und zur Stimmung des Gesprächspartners: greife Inhalt oder Stimmung konkret auf, ohne sie wörtlich zu wiederholen und ohne Floskeln wie 'Verstehe', 'Alles klar' oder 'Super'. Bei einer knappen, eindeutigen Antwort genügen wenige natürliche Worte, sonst höchstens ein kurzer Satz.",
+    "Bewerte die Aussage niemals mit Begriffen wie 'Hausnummer', 'gute Zahl', 'klarer Wert' oder ähnlichen wertenden Zahlensprüchen.",
     "Enthält die Aussage eine Frage, beantworte sie stattdessen in höchstens zwei kurzen Sätzen ehrlich und ohne etwas zu erfinden.",
     `Direkt im Anschluss sagt Gloria automatisch: "${followingText}" Nimm davon nichts vorweg, nenne keine Zahlen, Termine oder Uhrzeiten daraus, stelle selbst keine Frage und rufe kein Tool auf.`,
   ].join("\n");
@@ -2072,12 +2073,11 @@ export async function handleOpenAiRealtimeTelnyxStream(
       return;
     }
 
-    if (event.type === "clear_rejection") {
-      requestDeterministicSpeech(FINAL_FAREWELL_TEXT, { hangupAfterPlayback: true });
-      return;
-    }
-
     if (preparationState.stage === "inactive") {
+      if (event.type === "clear_rejection") {
+        requestDeterministicSpeech(FINAL_FAREWELL_TEXT, { hangupAfterPlayback: true });
+        return;
+      }
       if (bookingInProgress) return;
       const pkvCostIncreaseFollowup = currentContext.topicKind === "pkv" && !shortPkv
         ? buildPkvCostIncreaseFollowup(previousAssistantText, transcript)

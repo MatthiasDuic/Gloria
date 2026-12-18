@@ -151,6 +151,13 @@ function asksSensitiveInformation(questions: string[]): boolean {
   return questions.some((question) => /\b(?:gesund\w*|diagnos\w*|behandl\w*|medikament\w*|krankenhaus\w*|psych\w*|zahn\w*|allerg\w*|geburtsdatum|gewicht\w*|körpergröße|koerpergroesse|versicherer\w*)/i.test(question));
 }
 
+function isPreparationRefusal(text: string): boolean {
+  const normalized = text.trim().toLowerCase();
+  return /^(?:nein|nö|nee|ne)\b[.!?\s]*$/i.test(normalized)
+    || /\b(?:möchte|will|wünsche)\s+(?:ich\s+)?(?:dazu\s+)?(?:keine\s+angabe|nicht\s+(?:antworten|angeben|beantworten)|am\s+telefon\s+nicht\s+beantworten)\b/i.test(normalized)
+    || /\b(?:keine\s+(?:angaben?|daten?|auskünfte?)|keine\s+(?:persönlichen?|gesundheits?)fragen|nicht\s+sagen|nicht\s+nennen|nicht\s+beantworten|lieber\s+nicht|überspringen|ueberspringen)\b/i.test(normalized);
+}
+
 function preparationConsentQuestion(state: PreparationState): string {
   return asksSensitiveInformation(state.questions)
     ? "Zur Vorbereitung frage ich noch ein paar kurze Basisdaten ab. Einzelne Fragen können Sie jederzeit überspringen. Passt das?"
@@ -365,7 +372,7 @@ export function advancePreparation(
         speechText: reason,
       };
     }
-    if (declinesOptionalValue || /^(?:lieber nicht|keine zeit|nicht jetzt|möchte ich nicht(?:s)? beantworten|das möchte ich nicht|will ich nicht|überspringen|ueberspringen|weiter|keine angabe)\b/i.test(userText.trim())) {
+    if (declinesOptionalValue || isPreparationRefusal(userText)) {
       const next = nextUnansweredQuestion(state, turns, (state.currentQuestionIndex ?? -1) + 1);
       if (next) {
         return {

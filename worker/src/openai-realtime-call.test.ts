@@ -1387,6 +1387,7 @@ test("the situational reaction instruction keeps controller facts out of the mod
   assert.match(instruction, /beantworte sie stattdessen/);
   assert.match(instruction, /Direkt im Anschluss sagt Gloria automatisch: "Als grobe Marktorientierung/);
   assert.match(instruction, /stelle selbst keine Frage und rufe kein Tool auf/);
+  assert.match(instruction, /Bewerte die Aussage niemals.*Hausnummer/);
 });
 
 function buildPkvContext() {
