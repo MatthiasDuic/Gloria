@@ -135,7 +135,7 @@ test("the telephony assignment endpoint never loads contacts or call reports", a
   mock.method(Pool.prototype, "query", async (sql: string) => {
     statements.push(sql);
     if (/^\s*SELECT topic, data\s+FROM gloria_playbooks/.test(sql)) return { rows: [{ topic: "private Krankenversicherung", data: { id: "shared", callObjective: "Unveränderter Originalauftrag" } }], rowCount: 1 };
-    if (sql.includes("FROM users")) return { rows: [{ id: "owner", username: "owner", role: "user", allowed_playbook_topics: [] }], rowCount: 1 };
+    if (sql.includes("FROM users")) return { rows: [{ id: "owner", username: "owner", role: "user", allowed_playbook_topics: ["private Krankenversicherung"] }], rowCount: 1 };
     return { rows: [], rowCount: 0 };
   });
   try {
@@ -169,7 +169,7 @@ test("users save personal topics while master changes update the single shared s
       const rows = personal.filter((entry) => entry.userId === values[0]);
       return { rows, rowCount: rows.length };
     }
-    if (sql.includes("FROM users")) return { rows: [{ id: values[0], username: values[0], role: values[0] === "master-owner" ? "master" : "user", allowed_playbook_topics: ["Anderes Thema"] }], rowCount: 1 };
+    if (sql.includes("FROM users")) return { rows: [{ id: values[0], username: values[0], role: values[0] === "master-owner" ? "master" : "user", allowed_playbook_topics: ["Anderes Thema", "private Krankenversicherung"] }], rowCount: 1 };
     if (sql.includes("INSERT INTO user_playbooks") && values.length >= 4) {
       personalWrites++;
       const stored = { userId: String(values[1]), topic: String(values[2]), content: String(values[3]) };
@@ -252,7 +252,7 @@ test("configured database write failures never confirm a topic using a file fall
   process.env.DATABASE_URL = "postgres://localhost/gloria-test";
   mock.method(Pool.prototype, "query", async (sql: string) => {
     if (/INSERT INTO (?:user_playbooks|gloria_playbooks)/.test(sql)) throw new Error("fixture write unavailable");
-    if (sql.includes("FROM users")) return { rows: [{ id: "owner", username: "owner", role: "user", allowed_playbook_topics: [] }], rowCount: 1 };
+    if (sql.includes("FROM users")) return { rows: [{ id: "owner", username: "owner", role: "user", allowed_playbook_topics: ["private Krankenversicherung"] }], rowCount: 1 };
     return { rows: [], rowCount: 0 };
   });
   try {
@@ -318,16 +318,16 @@ test("campaign copies preserve full content and never overwrite an existing pers
   }
 });
 
-test("both shared campaigns remain callable regardless of a user's old allow list", async () => {
+test("shared campaigns are callable only when released for the user", async () => {
   const previous = process.env.DATABASE_URL;
   process.env.DATABASE_URL = "postgres://localhost/gloria-test";
   mock.method(Pool.prototype, "query", async (sql: string) => ({
-    rows: sql.includes("FROM users") ? [{ id: "user", username: "user", role: "user", allowed_playbook_topics: ["Anderes Thema"] }] : [], rowCount: 0,
+    rows: sql.includes("FROM users") ? [{ id: "user", username: "user", role: "user", allowed_playbook_topics: ["Anderes Thema", "private Krankenversicherung"] }] : [], rowCount: 0,
   }));
   try {
     const { canUserAccessTopic } = await import("./report-db");
     assert.equal(await canUserAccessTopic("user", "private Krankenversicherung"), true);
-    assert.equal(await canUserAccessTopic("user", "betriebliche Krankenversicherung"), true);
+    assert.equal(await canUserAccessTopic("user", "betriebliche Krankenversicherung"), false);
   } finally {
     mock.restoreAll();
     if (previous === undefined) delete process.env.DATABASE_URL;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyInboundSpeech, looksLikeMeaningfulHumanTurn } from "./call-classification.js";
+import { classifyInboundSpeech, hasTransferWaitInstruction, looksLikeMeaningfulHumanTurn } from "./call-classification.js";
 
 test("distinguishes closed-office announcements from an unavailable named person", () => {
   assert.equal(classifyInboundSpeech("Unser Büro ist momentan nicht besetzt."), "voicemail");
@@ -36,6 +36,13 @@ test("classifies transfer queue prompts", () => {
     "Willkommen bei Beispiel GmbH. Bitte warten Sie einen Moment.",
   ]) {
     assert.equal(classifyInboundSpeech(prompt), "queue", prompt);
+  }
+});
+
+test("does not treat an availability statement as a hold announcement", () => {
+  for (const text of ["Ja, ich habe einen Moment Zeit.", "Ja, wir haben einen Moment Zeit."]) {
+    assert.notEqual(classifyInboundSpeech(text), "queue", text);
+    assert.equal(hasTransferWaitInstruction(text), false, text);
   }
 });
 

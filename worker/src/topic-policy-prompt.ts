@@ -13,9 +13,17 @@ export type TopicPolicyFields = {
   close?: string;
   behavior?: string;
   conversationGuardrails?: string;
+  workerInstructions?: string;
+  workerPersonality?: string;
+  workerConversationFlow?: string;
+  workerObjectionHandling?: string;
+  workerReceptionHandling?: string;
   requiredQuestions?: string;
   aiKeyInfo?: string;
   receptionTopicReason?: string;
+  greetingStyle?: "icebreaker" | "plain";
+  icebreakerText?: string;
+  speakingStyle?: "neutral" | "warm" | "concise";
   problemBuildup?: string;
   conceptTransition?: string;
   appointmentConfirmation?: string;
@@ -153,11 +161,25 @@ export async function loadTopicPolicy(opts: {
   }
 }
 
+const SPEAKING_STYLE_RULES: Record<string, string> = {
+  neutral: "Sachlich, freundlich und professionell.",
+  warm: "Warm, persönlich und zugewandt; kurze, natürliche Sätze, ohne aufdringlich zu wirken.",
+  concise: "Besonders kurz und auf den Punkt; höchstens ein bis zwei kurze Sätze pro Antwort.",
+};
+
 export function topicPolicyToSystemPrompt(policy: TopicPolicyFields): string {
   const topic = (policy.topic || "").trim();
   const objective = (policy.callObjective || "").trim();
   const targetAudience = (policy.targetAudience || "").trim();
   const productConcept = (policy.productConcept || "").trim();
+  const workerInstructions = (policy.workerInstructions || "").trim();
+  const workerProfileSections: Array<[string, string | undefined]> = [
+    ["AUFTRETEN UND PERSÖNLICHKEIT", policy.workerPersonality],
+    ["DIALOG- UND GESPRÄCHSFÜHRUNG", policy.workerConversationFlow],
+    ["FRAGEN, EINWÄNDE UND ABLEHNUNGEN", policy.workerObjectionHandling],
+    ["EMPFANG UND ÜBERGABE", policy.workerReceptionHandling],
+  ];
+  const hasStructuredWorkerProfile = workerProfileSections.some(([, text]) => Boolean(text?.trim()));
   const preparationQuestions = compactPolicyText(
     policy.preparationQuestions || policy.pkvHealthQuestions || "",
     12,
@@ -173,6 +195,8 @@ export function topicPolicyToSystemPrompt(policy: TopicPolicyFields): string {
     "Führe den folgenden Auftrag für Gloria mit den Kampagneninformationen als fachlicher Grundlage aus. Nutze Name, Auftrag und Fachwissen als Orientierung, nicht als Skript. OpenAI soll die letzte Äußerung, erkennbare Gesprächsabsicht, Stimmung, Unterbrechungen und verfügbares Zeitfenster verstehen und darauf natürlich reagieren. Beantworte zuerst das tatsächlich Gesagte; stelle höchstens eine passende Hauptfrage. Lies keine Textbausteine oder Fragenkataloge ab. Der Auftrag setzt die allgemeinen Regeln zu Transparenz, Freiwilligkeit, Datenschutz und respektvollem Umgang mit einem Nein nicht außer Kraft.",
   ];
   if (topic) parts.push(`KAMPAGNE: ${topic}`);
+  const styleRule = SPEAKING_STYLE_RULES[policy.speakingStyle || "neutral"];
+  if (policy.speakingStyle && styleRule) parts.push(`SPRECHSTIL: ${styleRule}`);
   if (objective) {
     parts.push(
       "",
@@ -212,6 +236,16 @@ export function topicPolicyToSystemPrompt(policy: TopicPolicyFields): string {
   ];
   for (const [label, text] of savedGuidance) {
     if (text?.trim()) parts.push("", `${label}:`, text.trim());
+  }
+  if (hasStructuredWorkerProfile || workerInstructions) {
+    parts.push(
+      "",
+      "INDIVIDUELLES WORKER-PROFIL FÜR DIESES THEMA:",
+      "Diese kampagnenspezifischen Einstellungen dürfen Auftreten und Gesprächsführung innerhalb des Kampagnenauftrags und der gespeicherten Gesprächsgrenzen anpassen. Die globalen Regeln zu Transparenz, Datenschutz, Sicherheit, Freiwilligkeit und respektvollem Umgang mit Ablehnung haben immer Vorrang und dürfen durch dieses Profil nicht geändert werden.",
+      ...(hasStructuredWorkerProfile
+        ? workerProfileSections.flatMap(([label, text]) => text?.trim() ? [`${label}:`, text.trim()] : [])
+        : [workerInstructions]),
+    );
   }
   if (websiteKnowledge) {
     parts.push(

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
 
-export type GloriaAppView = "overview" | "calls" | "crm" | "calendar" | "settings" | "compliance";
+export type GloriaAppView = "overview" | "calls" | "crm" | "calendar" | "settings" | "compliance" | "tickets";
 
 type Props = {
   activeView: GloriaAppView;
@@ -40,6 +40,7 @@ const navigationGroups: Array<{
     items: [
       { view: "settings", label: "Einstellungen", icon: "⚙" },
       { view: "compliance", label: "Compliance & Ablauf", icon: "§" },
+      { view: "tickets", label: "Tickets", icon: "✉" },
     ],
   },
 ];

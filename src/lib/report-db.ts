@@ -1,6 +1,6 @@
 import { Pool } from "pg";
 import { attachDatabasePool } from "@vercel/functions";
-import { isSharedCampaignTopic, TOPICS } from "./types";
+import { isSharedCampaignTopic, mayUseSharedCampaignTopic, TOPICS } from "./types";
 import type { CallReport, ConversationEvent, CrmSavedView, CrmUiPreferences, Lead, LeadActivity, LeadNote, LeadTask, ReportOutcome, ScriptConfig, Topic } from "./types";
 import type { CalendarEvent, LeadEmailActivity } from "./types";
 import { hashPassword, verifyPassword, type UserRole } from "./session";
@@ -1055,9 +1055,123 @@ async function initializeSchema() {
       end_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ NOT NULL,
       PRIMARY KEY (user_id, call_sid)
     );
+    CREATE TABLE IF NOT EXISTS gloria_report_tickets (
+      id TEXT PRIMARY KEY,
+      reporter_user_id TEXT NOT NULL,
+      reporter_name TEXT NOT NULL DEFAULT '',
+      report_id TEXT NOT NULL,
+      call_sid TEXT,
+      note TEXT NOT NULL,
+      report JSONB NOT NULL,
+      status TEXT NOT NULL DEFAULT 'offen',
+      master_note TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS gloria_report_tickets_status_idx ON gloria_report_tickets (status, created_at DESC);
+    ALTER TABLE gloria_report_tickets ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
   `);
 
   schemaReady = true;
+}
+
+export type ReportTicketStatus = "offen" | "in Prüfung" | "erledigt";
+export const REPORT_TICKET_STATUSES: ReportTicketStatus[] = ["offen", "in Prüfung", "erledigt"];
+
+export type ReportTicket = {
+  id: string;
+  reporterUserId: string;
+  reporterName: string;
+  reportId: string;
+  callSid?: string;
+  note: string;
+  report: Record<string, unknown>;
+  status: ReportTicketStatus;
+  masterNote: string;
+  createdAt: string;
+  updatedAt: string;
+  closedAt?: string;
+};
+
+function mapTicketRow(row: Record<string, unknown>): ReportTicket {
+  return {
+    id: String(row.id),
+    reporterUserId: String(row.reporter_user_id),
+    reporterName: String(row.reporter_name || ""),
+    reportId: String(row.report_id),
+    callSid: row.call_sid ? String(row.call_sid) : undefined,
+    note: String(row.note || ""),
+    report: (row.report || {}) as Record<string, unknown>,
+    status: REPORT_TICKET_STATUSES.includes(row.status as ReportTicketStatus) ? (row.status as ReportTicketStatus) : "offen",
+    masterNote: String(row.master_note || ""),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString(),
+    closedAt: row.closed_at ? new Date(String(row.closed_at)).toISOString() : undefined,
+  };
+}
+
+function requireTicketDatabase() {
+  if (!shouldUsePostgres()) {
+    throw new Error("Der Ticketbereich benötigt eine konfigurierte PostgreSQL-Datenbank.");
+  }
+}
+
+export async function createReportTicket(input: {
+  reporterUserId: string;
+  reporterName: string;
+  reportId: string;
+  callSid?: string;
+  note: string;
+  report: Record<string, unknown>;
+}): Promise<ReportTicket> {
+  requireTicketDatabase();
+  await ensureSchema();
+  const id = `ticket-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const result = await getPool().query(
+    `INSERT INTO gloria_report_tickets (id, reporter_user_id, reporter_name, report_id, call_sid, note, report)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) RETURNING *`,
+    [id, input.reporterUserId, input.reporterName, input.reportId, input.callSid || null, input.note, JSON.stringify(input.report)],
+  );
+  return mapTicketRow(result.rows[0]);
+}
+
+export async function listReportTickets(reporterUserId?: string): Promise<ReportTicket[]> {
+  requireTicketDatabase();
+  await ensureSchema();
+  const result = await getPool().query(
+    `SELECT * FROM gloria_report_tickets
+      WHERE ($1::text IS NULL OR reporter_user_id = $1)
+      ORDER BY (status = 'erledigt') ASC, created_at DESC LIMIT 500`,
+    [reporterUserId ?? null],
+  );
+  return result.rows.map(mapTicketRow);
+}
+
+export async function updateReportTicket(
+  id: string,
+  patch: { status?: ReportTicketStatus; masterNote?: string },
+): Promise<ReportTicket | null> {
+  requireTicketDatabase();
+  await ensureSchema();
+  const result = await getPool().query(
+    `UPDATE gloria_report_tickets
+        SET status = COALESCE($2::text, status),
+            master_note = COALESCE($3, master_note),
+            closed_at = CASE WHEN $2::text = 'erledigt' THEN COALESCE(closed_at, now())
+                             WHEN $2::text IS NOT NULL THEN NULL
+                             ELSE closed_at END,
+            updated_at = now()
+      WHERE id = $1 RETURNING *`,
+    [id, patch.status ?? null, patch.masterNote ?? null],
+  );
+  return result.rows[0] ? mapTicketRow(result.rows[0]) : null;
+}
+
+export async function deleteReportTicket(id: string): Promise<boolean> {
+  requireTicketDatabase();
+  await ensureSchema();
+  const result = await getPool().query(`DELETE FROM gloria_report_tickets WHERE id = $1`, [id]);
+  return (result.rowCount ?? 0) > 0;
 }
 
 async function ensureSchema(): Promise<void> {
@@ -2911,7 +3025,10 @@ export async function readUserScriptsFromPostgres(userId: string): Promise<Scrip
         // Topic-Policy-Felder: explizite Werte aus PostgreSQL behalten,
         // alte Playbook-Inhalte nur als Rückwärtskompatibilitätsfallback nutzen.
         callObjective: typeof data.callObjective === "string" ? data.callObjective : undefined,
-        topicSummary:
+        greetingStyle: data.greetingStyle === "icebreaker" || data.greetingStyle === "plain" ? data.greetingStyle : undefined,
+        icebreakerText: typeof data.icebreakerText === "string" ? data.icebreakerText : undefined,
+        speakingStyle: data.speakingStyle === "neutral" || data.speakingStyle === "warm" || data.speakingStyle === "concise" ? data.speakingStyle : undefined,
+                topicSummary:
           typeof data.topicSummary === "string"
             ? data.topicSummary
             : typeof data.callObjective === "string"
@@ -2920,6 +3037,16 @@ export async function readUserScriptsFromPostgres(userId: string): Promise<Scrip
         behavior: typeof data.behavior === "string" ? data.behavior : undefined,
         conversationGuardrails:
           typeof data.conversationGuardrails === "string" ? data.conversationGuardrails : undefined,
+        workerInstructions:
+          typeof data.workerInstructions === "string" ? data.workerInstructions : undefined,
+        workerPersonality:
+          typeof data.workerPersonality === "string" ? data.workerPersonality : undefined,
+        workerConversationFlow:
+          typeof data.workerConversationFlow === "string" ? data.workerConversationFlow : undefined,
+        workerObjectionHandling:
+          typeof data.workerObjectionHandling === "string" ? data.workerObjectionHandling : undefined,
+        workerReceptionHandling:
+          typeof data.workerReceptionHandling === "string" ? data.workerReceptionHandling : undefined,
         requiredQuestions:
           typeof data.requiredQuestions === "string"
             ? data.requiredQuestions
@@ -3446,7 +3573,7 @@ export async function canUserAccessTopic(userId: string, topic: string): Promise
   if (!user) {
     return false;
   }
-  if (isSharedCampaignTopic(topic)) return true;
+  if (isSharedCampaignTopic(topic)) return mayUseSharedCampaignTopic(user, topic);
 
   const allowList = user.allowedPlaybookTopics || [];
   if (allowList.length === 0) {

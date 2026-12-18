@@ -14,6 +14,16 @@ export function isSharedCampaignTopic(topic: string): boolean {
   return TOPICS.some((entry) => entry.toLocaleLowerCase() === topic.trim().toLocaleLowerCase());
 }
 
+/** Gemeinsame Themen (PKV/bKV) sind für Nicht-Master nur sichtbar, wenn sie ausdrücklich freigegeben wurden. */
+export function mayUseSharedCampaignTopic(
+  user: { role: string; allowedPlaybookTopics?: string[] },
+  topic: string,
+): boolean {
+  if (user.role === "master") return true;
+  const wanted = topic.trim().toLocaleLowerCase();
+  return (user.allowedPlaybookTopics || []).some((entry) => entry.trim().toLocaleLowerCase() === wanted);
+}
+
 export function resolveCampaignPolicies<T extends { topic: string }>(shared: T[], personal: T[]): T[] {
   return [...shared.filter((policy) => isSharedCampaignTopic(policy.topic)),
     ...personal.filter((policy) => !isSharedCampaignTopic(policy.topic))];
@@ -204,6 +214,9 @@ export interface Lead {
   attempts: number;
 }
 
+export type GreetingStyle = "icebreaker" | "plain" | "";
+export type SpeakingStyle = "neutral" | "warm" | "concise" | "";
+
 export interface TopicPolicyConfig {
   id: string;
   topic: Topic;
@@ -225,6 +238,13 @@ export interface TopicPolicyConfig {
    * Harte Leitplanken und Verbote für dieses Thema.
    */
   conversationGuardrails?: string;
+  /** Kampagnenspezifische Worker-Anweisungen zu Auftreten und Gesprächsführung. */
+  workerPersonality?: string;
+  workerConversationFlow?: string;
+  workerObjectionHandling?: string;
+  workerReceptionHandling?: string;
+  /** Legacy-Profilfeld, wird beim Laden in workerConversationFlow übernommen. */
+  workerInstructions?: string;
   /**
    * Pflichtfragen, die in der Terminierungs-/Vorbereitungsphase gestellt
    * werden müssen oder in die Terminbestätigungsmail gehören.
@@ -237,6 +257,12 @@ export interface TopicPolicyConfig {
   exampleSentences?: string;
   /** Ziel des Anrufs; was Gloria mit dem Gespräch erreichen will. */
   callObjective?: string;
+  /** Begrüßung beim Entscheider: mit kurzem Eisbrecher oder ohne. Ohne Angabe gilt das bisherige Standardverhalten. */
+  greetingStyle?: GreetingStyle;
+  /** Eigener Eisbrecher-Satz; nur wirksam bei greetingStyle "icebreaker". */
+  icebreakerText?: string;
+  /** Sprechstil für das gesamte Gespräch. Ohne Angabe gilt der Standard. */
+  speakingStyle?: SpeakingStyle;
   /** Öffentliche HTTPS-Seiten, deren Inhalte Gloria als Kampagnenwissen verwenden darf. */
   knowledgeSources?: string[];
   /** Beim Speichern bzw. durch den täglichen Aktualisierungsjob abgerufene Seiteninhalte. */

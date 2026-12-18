@@ -1272,7 +1272,7 @@ test("campaign start API rejects invalid or omitted multi-contact selections bef
     ...sampleLead, id: "api-multi", listId, callSource: "crm", contactName: "A / B",
   }]);
   const cookie = `${SESSION_COOKIE_NAME}=${createSessionToken({
-    id: "test-user", username: "test-user", role: "user", realName: "", companyName: "", gesellschaft: "",
+    id: "test-user", username: "test-user", role: "master", realName: "", companyName: "", gesellschaft: "",
   })}`;
   const start = (selection?: unknown) => POST(new Request("http://localhost/api/campaigns/lists", {
     method: "POST", headers: { cookie, "Content-Type": "application/json" },

@@ -67,6 +67,34 @@ test("adds audience and offer concept as separate campaign context", () => {
   assert.match(prompt, /Erfinde keine Leistungsdetails/);
 });
 
+test("applies a customizable campaign worker profile without overriding global safeguards", () => {
+  const profile = "Sprich besonders ruhig und stelle erst nach einer kurzen Einordnung eine Frage.";
+  const prompt = topicPolicyToSystemPrompt({
+    topic: "Energie",
+    callObjective: "Einen Orientierungstermin anbieten.",
+    workerPersonality: "Warm und ruhig auftreten.",
+    workerConversationFlow: profile,
+    workerObjectionHandling: "Einwände ehrlich beantworten und ein Nein respektieren.",
+    workerReceptionHandling: "Am Empfang nur den Anlass nennen und kurz um Weiterleitung bitten.",
+  });
+
+  assert.match(prompt, /INDIVIDUELLES WORKER-PROFIL FÜR DIESES THEMA/);
+  assert.ok(prompt.includes(profile));
+  assert.match(prompt, /AUFTRETEN UND PERSÖNLICHKEIT:[\s\S]*Warm und ruhig auftreten/);
+  assert.match(prompt, /EMPFANG UND ÜBERGABE:[\s\S]*nur den Anlass nennen/);
+  assert.match(prompt, /Die globalen Regeln zu Transparenz, Datenschutz, Sicherheit, Freiwilligkeit und respektvollem Umgang mit Ablehnung haben immer Vorrang/);
+});
+
+test("keeps older campaign worker instructions active when no structured profile exists", () => {
+  const legacyProfile = "Nutze kurze und direkte Antworten.";
+  const prompt = topicPolicyToSystemPrompt({
+    callObjective: "Einen Termin anbieten.",
+    workerInstructions: legacyProfile,
+  });
+
+  assert.ok(prompt.includes(legacyProfile));
+});
+
 test("keeps a detailed campaign assignment in the model context", () => {
   const task = `${"Wichtiger Kampagnenauftrag. ".repeat(80)}Besonderen Schwerpunkt auf die Terminvorbereitung legen.`;
   const prompt = topicPolicyToSystemPrompt({ topic: "Service", callObjective: task });

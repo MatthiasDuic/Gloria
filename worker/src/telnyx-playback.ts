@@ -25,6 +25,8 @@ export class TelnyxPlayback {
   private audioBuffer = Buffer.alloc(0);
   private stopped = false;
   private sentBytes = 0;
+  private sentFrames = 0;
+  private audibleFrames = 0;
   private responsePending = false;
   private audioFinished = false;
 
@@ -42,6 +44,8 @@ export class TelnyxPlayback {
   startResponse(): void {
     this.audioBuffer = Buffer.alloc(0);
     this.sentBytes = 0;
+    this.sentFrames = 0;
+    this.audibleFrames = 0;
     this.responsePending = true;
     this.audioFinished = false;
   }
@@ -75,6 +79,11 @@ export class TelnyxPlayback {
 
   bytesSent(): number {
     return this.sentBytes;
+  }
+
+  // Frames whose samples are not constant; constant frames are digital silence.
+  audioStats(): { sentFrames: number; audibleFrames: number } {
+    return { sentFrames: this.sentFrames, audibleFrames: this.audibleFrames };
   }
 
   interrupt(): { audioEndMs: number; bytesSent: number } {
@@ -116,7 +125,11 @@ export class TelnyxPlayback {
       return;
     }
     const frame = this.queue.shift();
-    if (frame && this.sendFrame(frame)) this.sentBytes += frame.length;
+    if (frame && this.sendFrame(frame)) {
+      this.sentBytes += frame.length;
+      this.sentFrames += 1;
+      if (frame.some((byte) => byte !== frame[0])) this.audibleFrames += 1;
+    }
     this.timer = this.schedule(this.pump, this.frameIntervalMs);
   };
 }

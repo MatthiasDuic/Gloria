@@ -133,6 +133,22 @@ test("treats a qualified or reluctant yes as declined preparation consent", () =
   }
 });
 
+test("explains why a preparation question is asked and skips a refused size or weight", () => {
+  const consented = advancePreparation(beginPreparation(createPreparationState(policy), "Montag um zehn Uhr", []).state, "Ja", []);
+  let transition = consented;
+  while (transition.state.currentQuestionIndex !== 3) {
+    transition = advancePreparation(transition.state, transition.state.currentQuestionIndex === 2 ? "2. Mai 1987" : "gesetzlich bei der AOK", []);
+  }
+  const reason = advancePreparation(transition.state, "Wofür brauchen Sie meine Größe?", []);
+  assert.match(reason.speechText || "", /freiwillig/);
+  assert.match(reason.speechText || "", /Wie groß sind Sie\?/);
+  assert.equal(reason.state.questionRetryCount ?? 0, 0);
+  const answered = advancePreparation(reason.state, "Ein Meter neunundachtzig.", []);
+  const refused = advancePreparation(answered.state, "Nein.", []);
+  assert.equal(refused.state.currentQuestionIndex, 5);
+  assert.match(refused.speechText || "", /Behandlung/);
+});
+
 test("caps unclear consent retries and exits the preparation questions", () => {
   let transition = beginPreparation(createPreparationState(policy), "Montag um zehn Uhr", []);
   transition = advancePreparation(transition.state, "Vielleicht.", []);
@@ -405,4 +421,13 @@ test("initializes PKV completion questions synchronously from the call topic", (
   const state = createPreparationStateForCall("pkv", "Beitragsentwicklung in der Gesundheitsversorgung");
   assert.equal(state.stage, "inactive");
   assert.equal(state.questions.length, 0);
+});
+test("never speaks instruction lines and skips on-site questions for digital appointments", () => {
+  const questions = buildPreparationQuestions({
+    preparationQuestions: "Terminart/Ort einmal klären: beim Kunden\nKeine erneute Terminwahl\nWie lautet die genaue Adresse, an der Herr Königsmann Sie besucht?\nWer ist vor Ort der Ansprechpartner?\nUnter welcher Rufnummer sind Sie am besten erreichbar?",
+  });
+  assert.equal(questions.length, 3);
+  const state = createPreparationState({ preparationQuestions: questions.join("\n") });
+  assert.deepEqual(beginPreparation(state, "Montag um zehn Uhr", [], "Microsoft Teams").state.questions, ["Unter welcher Rufnummer sind Sie am besten erreichbar?"]);
+  assert.equal(beginPreparation(state, "Montag um zehn Uhr", [], "Beim Kunden vor Ort").state.questions.length, 3);
 });

@@ -113,13 +113,16 @@ export type PreparationTransition = {
   speechText?: string;
 };
 
+const INSTRUCTION_LINE = /\b(?:klären|vermerk\w*|erfragen|nachfragen)\b|\bkeine\s+(?:erneute|wiederholung)|\bnur\s+(?:einmal|bei)\b|\b(?:sage|frage|stelle)\s+(?:nur|nicht|keine)\b/i;
+const ON_SITE_QUESTION = /\b(?:adresse|parken|parkplatz|parkmöglichkeit\w*|anfahrt|vor\s+ort)\b/i;
+
 export function buildPreparationQuestions(policy: PreparationPolicy | null): string[] {
   const source = policy?.preparationQuestions || policy?.pkvHealthQuestions
     || policy?.requiredQuestions || policy?.requiredData || "";
   const questions = source
     .split(/\r?\n/)
     .map((line) => line.replace(/^\s*(?:[-*]|\d+[.)])\s*/, "").trim())
-    .filter((line) => line.length > 3 && !/\b(?:e-?mail|terminbestätigung)\b/i.test(line));
+    .filter((line) => line.length > 3 && !/\b(?:e-?mail|terminbestätigung)\b/i.test(line) && !INSTRUCTION_LINE.test(line));
   return questions.slice(0, 20);
 }
 
@@ -150,7 +153,7 @@ function asksSensitiveInformation(questions: string[]): boolean {
 
 function preparationConsentQuestion(state: PreparationState): string {
   return asksSensitiveInformation(state.questions)
-    ? "Zur Vorbereitung frage ich noch ein paar kurze Basisdaten ab. Passt das?"
+    ? "Zur Vorbereitung frage ich noch ein paar kurze Basisdaten ab. Einzelne Fragen können Sie jederzeit überspringen. Passt das?"
     : "Für die freiwillige Vorbereitung würde ich Ihnen noch einige kurze Fragen stellen. Ist das für Sie in Ordnung?";
 }
 
@@ -190,6 +193,10 @@ function isQuestionAlreadyAnswered(question: string, turns: ConversationTurn[]):
     return /\b(?:\d{2,5}(?:[.,]\d{1,2})?\s*(?:euro|€)|(?:hundert|tausend|eintausend|zweitausend)[a-zäöüß-]*\s+euro)\b/i.test(userText);
   }
   return false;
+}
+
+function isPreparationReasonRequest(text: string): boolean {
+  return /^(?:ist das wichtig|wofür|wozu|warum|wieso|weshalb|wieso brauchen|brauchen sie das)\b/i.test(text.trim());
 }
 
 function nextUnansweredQuestion(
@@ -239,7 +246,15 @@ export function beginPreparation(
   turns: ConversationTurn[],
   appointmentMode?: AppointmentMode,
 ): PreparationTransition {
-  const state: PreparationState = { ...initialState, appointmentMode: appointmentMode ?? initialState.appointmentMode, confirmedSlotPhrase };
+  const mode = appointmentMode ?? initialState.appointmentMode;
+  const state: PreparationState = {
+    ...initialState,
+    questions: mode === "Microsoft Teams"
+      ? initialState.questions.filter((question) => !ON_SITE_QUESTION.test(question))
+      : initialState.questions,
+    appointmentMode: mode,
+    confirmedSlotPhrase,
+  };
   const confirmation = `Der Termin ${confirmedSlotPhrase} ist bestätigt.`;
   const emailQuestion = appointmentEmailQuestion(false, isAnnualReviewTopic(state.topic));
   if (state.questions.length === 0) {
@@ -338,7 +353,19 @@ export function advancePreparation(
   }
 
   if (state.stage === "asking") {
-    if (/^(?:lieber nicht|keine zeit|nicht jetzt|möchte ich nicht(?:s)? beantworten|das möchte ich nicht|will ich nicht|überspringen|ueberspringen|weiter|keine angabe)\b/i.test(userText.trim())) {
+    const askedQuestion = state.questions[state.currentQuestionIndex ?? -1];
+    const declinesOptionalValue = Boolean(askedQuestion)
+      && /groß|gross|groess|gewicht|wieg/i.test(askedQuestion)
+      && /^(?:nein|nö|nee|ne)\b[.!?\s]*$/i.test(userText.trim());
+    if (askedQuestion && !state.followUpQuestion && isPreparationReasonRequest(userText)) {
+      const reason = `Das dient nur der Vorbereitung des Beratungstermins und ist freiwillig. ${askedQuestion}`;
+      return {
+        state,
+        instruction: `Beantworte die Rückfrage kurz und ehrlich. Sage exakt: '${reason}'`,
+        speechText: reason,
+      };
+    }
+    if (declinesOptionalValue || /^(?:lieber nicht|keine zeit|nicht jetzt|möchte ich nicht(?:s)? beantworten|das möchte ich nicht|will ich nicht|überspringen|ueberspringen|weiter|keine angabe)\b/i.test(userText.trim())) {
       const next = nextUnansweredQuestion(state, turns, (state.currentQuestionIndex ?? -1) + 1);
       if (next) {
         return {

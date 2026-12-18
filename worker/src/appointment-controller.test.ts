@@ -507,3 +507,21 @@ test("asks again for the slot instead of guessing on a garbled or bare reply", (
     assert.equal(transition.speechText, undefined, text);
   }
 });
+test("recognizes dates with day and month, bare days and numeric dates as slot choices", () => {
+  const offered = ["Donnerstag, 24. Dezember um 8:30 Uhr", "Freitag, 8. Januar um 10:00 Uhr"];
+  for (const answer of ["8. Januar", "Bitte persönlich am 8. Januar.", "den 8. nehmen wir", "Also am 24.12. ist Heiligabend und da möchte ich nicht. 8. Januar klingt gut.", "Der 24.12. fällt raus, der 8. passt."]) {
+    assert.equal(matchOfferedAppointmentSelection(answer, offered), offered[1], answer);
+  }
+  assert.equal(matchOfferedAppointmentSelection("Am 24.12. passt es.", offered), offered[0]);
+});
+
+test("selects from the slots the assistant last offered instead of an outdated offer", () => {
+  const slots = "- Montag, 21. Dezember um 14:00 Uhr\n- Mittwoch, 23. Dezember um 16:00 Uhr\n- Donnerstag, 7. Januar um 17:30 Uhr\n- Montag, 18. Januar um 17:30 Uhr";
+  const turns: ConversationTurn[] = [
+    { role: "assistant", text: "Dann kann ich Ihnen zum Beispiel Donnerstag, 7. Januar um 17:30 oder Montag, 18. Januar um 17:30 anbieten. Welcher Termin passt Ihnen besser?" },
+    { role: "user", text: "Den 18. nehmen wir, persönlich." },
+  ];
+  const result = advanceAppointmentRouting({ appointmentOfferedSlots: ["Montag, 21. Dezember um 14:00 Uhr", "Mittwoch, 23. Dezember um 16:00 Uhr"] }, turns, slots);
+  assert.equal(result.state.selectedAppointmentSlot, "Montag, 18. Januar um 17:30 Uhr");
+  assert.equal(result.readyToBook, true);
+});

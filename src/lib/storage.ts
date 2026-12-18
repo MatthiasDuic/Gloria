@@ -48,7 +48,7 @@ import type {
   ScriptConfig,
   Topic,
 } from "./types";
-import { isSharedCampaignTopic, resolveCampaignPolicies, TOPICS } from "./types";
+import { isSharedCampaignTopic, mayUseSharedCampaignTopic, resolveCampaignPolicies, TOPICS } from "./types";
 import { buildLeadProductRecord, CampaignContactSelectionError, getCompanyContactPersons, getCallSource, isDueGloriaTask, isLegacyLeadOfferProduct, isLeadCustomer, migrateLegacyLeadOffer, normalizeLeadBirthDate, normalizeLeadOffers, normalizeLeadProductDetails, type CampaignContactSelection } from "./crm-helpers";
 import { getMissingCrmFields } from "./crm-enrichment";
 
@@ -354,7 +354,9 @@ async function filterScriptsByUserAccess(
     return [];
   }
 
-  return configuredScripts;
+  return configuredScripts.filter(
+    (script) => !isSharedCampaignTopic(script.topic) || mayUseSharedCampaignTopic(user, script.topic),
+  );
 }
 
 async function persistTranscriptChunkEvent(payload: {
@@ -1894,7 +1896,7 @@ export async function saveScript(topic: Topic, payload: Partial<ScriptConfig>, o
       throw new Error("Benutzer nicht gefunden.");
     }
 
-    if (isSharedCampaignTopic(topic) && user.allowedPlaybookTopics.length > 0 && !user.allowedPlaybookTopics.includes(topic)) {
+    if (isSharedCampaignTopic(topic) && !mayUseSharedCampaignTopic(user, topic)) {
       throw new Error(`Das Thema "${topic}" ist für diesen Benutzer nicht freigegeben.`);
     }
   }
@@ -1999,7 +2001,7 @@ export async function deleteUserCampaignTopic(topic: Topic, userId: string): Pro
   if (!user) {
     throw new Error("Benutzer nicht gefunden.");
   }
-  if (isSharedCampaignTopic(normalizedTopic) && user.allowedPlaybookTopics.length > 0 && !user.allowedPlaybookTopics.includes(normalizedTopic)) {
+  if (isSharedCampaignTopic(normalizedTopic) && !mayUseSharedCampaignTopic(user, normalizedTopic)) {
     throw new Error(`Die Kampagne "${normalizedTopic}" ist für diesen Benutzer nicht freigegeben.`);
   }
 

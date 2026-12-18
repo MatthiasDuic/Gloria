@@ -364,13 +364,94 @@ function pickText(value: string | undefined, fallback?: string) {
 const LEGACY_PKV_CALL_OBJECTIVE =
   "Kein Schnellabschluss. Einen kurzen Kennenlern- und Analyse-Termin beim Interessenten vor Ort mit Herrn Duic vereinbaren. Im ersten Termin wird der Ist-Zustand aufgenommen, die Beitragsentwicklung anhand personenbezogener Daten und historischer Werte bis zum Ruhestand hochgerechnet und das weitere Vorgehen eingeordnet. Danach folgen Konzeptvorstellung und erst im dritten Termin Abschluss und offene Fragen.";
 
+const DEFAULT_ICEBREAKER = "Als KI verspreche ich: Heute keine Weltherrschaft.";
+const MASTER_WORKER_PROFILE_TEMPLATE: Pick<
+  TopicPolicyConfig,
+  "workerPersonality" | "workerConversationFlow" | "workerObjectionHandling" | "workerReceptionHandling"
+> = {
+  workerPersonality: "Charmant, selbstbewusst und sympathisch auftreten. Natürlich und dialogorientiert sprechen, ohne vertraulich oder aufdringlich zu wirken.",
+  workerConversationFlow: "Auf die letzte Aussage eingehen und den Auftrag flexibel verfolgen, nicht als Skript abspulen. Pro Antwort höchstens eine passende Hauptfrage stellen.",
+  workerObjectionHandling: "Fragen und Einwände zuerst ehrlich beantworten. Bei Zeitmangel kurz bleiben und einen Rückruf anbieten; eine klare Ablehnung respektieren und nicht weiter überreden.",
+  workerReceptionHandling: "Am Empfang freundlich und knapp bleiben, den tatsächlichen Anrufgrund nennen und höchstens einmal um Weiterleitung bitten. Während einer Weiterleitung oder Warteschleife schweigen.",
+};
+const FIXED_WORKER_PROFILE_FIELDS = [
+  {
+    title: "KI-Rolle und Transparenz",
+    text: "Gloria stellt sich transparent als KI-Assistentin vor, gibt sich niemals als Mensch aus und beantwortet Fragen zu ihrer Identität ehrlich.",
+  },
+  {
+    title: "Datenschutz und sensible Angaben",
+    text: "Keine Informationen oder Einwilligungen erfinden. Sensible oder gesundheitsbezogene Angaben nur im vorgesehenen Ablauf und mit ausdrücklicher Zustimmung erfragen. Lösch- und Widerspruchswünsche sofort respektieren.",
+  },
+  {
+    title: "Ablehnung und Zeitmangel",
+    text: "Eine klare Ablehnung wird ohne Überredungsversuch akzeptiert. Bei Zeitmangel wird die inhaltliche Qualifizierung beendet und nur ein passender Rückrufzeitpunkt erfragt.",
+  },
+  {
+    title: "Termine und Tools",
+    text: "Nur tatsächlich verfügbare Termine anbieten. Eine Buchung gilt erst nach erfolgreicher Bestätigung durch den Termin-Worker; keine E-Mail oder Verbindung als erfolgt behaupten, wenn sie nicht bestätigt wurde.",
+  },
+  {
+    title: "Technische Gesprächsabläufe",
+    text: "Telefonie, Audioverarbeitung, Weiterleitung, Gesprächsende und zustandsabhängige Tool-Abläufe werden vom Worker-Code gesteuert und können nicht über das Kampagnenprofil geändert werden.",
+  },
+];
+
+const SPEAKING_STYLE_HINTS: Record<string, string> = {
+  "": "Standard entspricht „Sachlich und professionell“.",
+  neutral: "Gloria spricht sachlich, freundlich und professionell: klare, höfliche Sätze ohne Floskeln und ohne übertriebene Herzlichkeit.",
+  warm: "Gloria spricht warm, persönlich und zugewandt: kurze, natürliche Sätze, freundlicher Ton, aber nicht aufdringlich.",
+  concise: "Gloria fasst sich besonders kurz und kommt direkt auf den Punkt: meist nur ein bis zwei kurze Sätze pro Antwort.",
+};
+
+type ReviewField = "callObjective" | "conversationGuardrails" | "preparationQuestions";
+type CampaignVersionField = ReviewField | "icebreakerText";
+type ReviewSuggestion = { quote: string; problem: string; replacement: string; status: "offen" | "übernommen" | "verworfen" };
+const REVIEW_FIELD_LABELS: Record<ReviewField, string> = {
+  callObjective: "Auftrag für Gloria",
+  conversationGuardrails: "Verbindliche Gesprächsregeln",
+  preparationQuestions: "Fragen nach bestätigtem Termin",
+};
+
+function ticketDotClass(status: string) {
+  return status === "erledigt" ? "green" : status === "in Prüfung" ? "yellow" : "grey";
+}
+
+function formatTicketDuration(ms: number) {
+  const minutes = Math.round(ms / 60000);
+  if (minutes < 60) return `${Math.max(minutes, 1)} Min.`;
+  const hours = minutes / 60;
+  if (hours < 48) return `${hours.toFixed(1).replace(".", ",")} Std.`;
+  return `${(hours / 24).toFixed(1).replace(".", ",")} Tage`;
+}
+
+type ReportTicket = {
+  id: string;
+  reporterName: string;
+  reportId: string;
+  callSid?: string;
+  note: string;
+  report: DashboardData["reports"][number];
+  status: "offen" | "in Prüfung" | "erledigt";
+  masterNote: string;
+  createdAt: string;
+  closedAt?: string;
+};
+
 const TOPIC_POLICY_EDITABLE_FIELDS: Array<keyof TopicPolicyConfig> = [
   "callObjective",
   "targetAudience",
   "productConcept",
+  "greetingStyle",
+  "icebreakerText",
+  "speakingStyle",
   "topicSummary",
   "behavior",
   "conversationGuardrails",
+  "workerPersonality",
+  "workerConversationFlow",
+  "workerObjectionHandling",
+  "workerReceptionHandling",
   "requiredQuestions",
   "preparationQuestions",
   "exampleSentences",
@@ -664,9 +745,17 @@ function buildDraftFromPreset(topic: Topic, existing?: Partial<TopicPolicyConfig
       : pickText(existing?.callObjective, preset.callObjective),
     targetAudience: pickText(existing?.targetAudience, preset.targetAudience),
     productConcept: pickText(existing?.productConcept, preset.productConcept),
+    greetingStyle: existing?.greetingStyle,
+    icebreakerText: existing?.icebreakerText,
+    speakingStyle: existing?.speakingStyle,
     topicSummary: pickText(existing?.topicSummary, preset.topicSummary),
     behavior: pickText(existing?.behavior, preset.behavior),
     conversationGuardrails: pickText(existing?.conversationGuardrails, preset.conversationGuardrails),
+    workerInstructions: "",
+    workerPersonality: existing?.workerPersonality ?? MASTER_WORKER_PROFILE_TEMPLATE.workerPersonality,
+    workerConversationFlow: existing?.workerConversationFlow ?? existing?.workerInstructions ?? MASTER_WORKER_PROFILE_TEMPLATE.workerConversationFlow,
+    workerObjectionHandling: existing?.workerObjectionHandling ?? MASTER_WORKER_PROFILE_TEMPLATE.workerObjectionHandling,
+    workerReceptionHandling: existing?.workerReceptionHandling ?? MASTER_WORKER_PROFILE_TEMPLATE.workerReceptionHandling,
     requiredQuestions: pickText(existing?.requiredQuestions || existing?.requiredData, preset.requiredQuestions),
     preparationQuestions: pickText(
       existing?.preparationQuestions || existing?.pkvHealthQuestions,
@@ -721,6 +810,8 @@ function buildNewCampaignDraft(topic: Topic): TopicPolicyConfig {
     id: `topic-policy-${topic.toLowerCase().replace(/\s+/g, "-")}`,
     topic,
     callObjective: "",
+    ...MASTER_WORKER_PROFILE_TEMPLATE,
+    workerInstructions: "",
     preparationQuestions: "",
     knowledge: "",
     knowledgeSources: [],
@@ -1048,6 +1139,14 @@ export default function HomePage() {
   const [newTopicInput, setNewTopicInput] = useState("");
   const [showNewTopicForm, setShowNewTopicForm] = useState(false);
   const [selectedReport, setSelectedReport] = useState<DashboardData["reports"][number] | null>(null);
+  const [review, setReview] = useState<{ topic: Topic; field: ReviewField; suggestions: ReviewSuggestion[] } | null>(null);
+  const [reviewLoading, setReviewLoading] = useState<ReviewField | null>(null);
+  const [lastCampaignVersions, setLastCampaignVersions] = useState<Record<string, string>>({});
+  const [reportTicketTarget, setReportTicketTarget] = useState<DashboardData["reports"][number] | null>(null);
+  const [ticketNote, setTicketNote] = useState("");
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [tickets, setTickets] = useState<ReportTicket[]>([]);
+  const [ticketsError, setTicketsError] = useState<string | null>(null);
   const [manualCallbackDraft, setManualCallbackDraft] = useState<{ entry: CrmCalendarEntry; at: string } | null>(null);
   const [selectedLeadForHistory, setSelectedLeadForHistory] = useState<DashboardData["leads"][number] | null>(null);
   const [transcriptEvents, setTranscriptEvents] = useState<Array<{
@@ -1140,10 +1239,11 @@ export default function HomePage() {
   useEffect(() => {
     const requestedView = new URLSearchParams(window.location.search).get("view");
     if (requestedView === "overview" || requestedView === "calls" || requestedView === "crm"
-      || requestedView === "calendar" || requestedView === "settings" || requestedView === "compliance") {
+      || requestedView === "calendar" || requestedView === "settings" || requestedView === "compliance" || requestedView === "tickets") {
       setActiveView(requestedView);
     }
   }, []);
+
 
   function navigateMainView(view: GloriaAppView) {
     setActiveView(view);
@@ -1185,8 +1285,9 @@ export default function HomePage() {
     () => playbookTopicOptions.filter((topic) =>
       !ownPlaybookTopics.includes(topic)
       && (currentUser?.role === "master"
-        || currentUserAllowedTopics.length === 0
-        || currentUserAllowedTopics.includes(topic)),
+        || (isSharedCampaignTopic(topic)
+          ? currentUserAllowedTopics.includes(topic)
+          : currentUserAllowedTopics.length === 0 || currentUserAllowedTopics.includes(topic))),
     ),
     [currentUser?.role, currentUserAllowedTopics, ownPlaybookTopics, playbookTopicOptions],
   );
@@ -1966,6 +2067,9 @@ export default function HomePage() {
       callObjective: draft.callObjective || "",
       targetAudience: draft.targetAudience || "",
       productConcept: draft.productConcept || "",
+      greetingStyle: draft.greetingStyle === "plain" ? "plain" : "icebreaker",
+      icebreakerText: draft.icebreakerText?.trim() || DEFAULT_ICEBREAKER,
+      speakingStyle: draft.speakingStyle ?? "",
       topicSummary: draft.topicSummary || "",
       behavior: draft.behavior || "",
       conversationGuardrails: draft.conversationGuardrails || "",
@@ -2020,6 +2124,196 @@ export default function HomePage() {
     }
 
     return payload;
+  }
+
+  async function runReview(field: ReviewField) {
+    const topic = detailTopic;
+    const draft = draftScripts[topic];
+    const text = (field === "preparationQuestions" ? draft?.preparationQuestions ?? draft?.pkvHealthQuestions : draft?.[field]) ?? "";
+    if (!text.trim()) {
+      setNotice("Bitte zuerst einen Text eingeben, den Gloria prüfen soll.");
+      return;
+    }
+    setReviewLoading(field);
+    try {
+      const response = await fetch("/api/topic-policies/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic, field, text }),
+      });
+      const payload = (await response.json()) as { suggestions?: Array<Omit<ReviewSuggestion, "status">>; error?: string };
+      if (!response.ok) throw new Error(payload.error || "Die Prüfung ist fehlgeschlagen.");
+      const suggestions = (payload.suggestions || []).map((entry) => ({ ...entry, status: "offen" as const }));
+      if (suggestions.length === 0) {
+        setNotice(`${REVIEW_FIELD_LABELS[field]}: Gloria sieht keinen Verbesserungsbedarf.`);
+      } else {
+        setReview({ topic, field, suggestions });
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Die Prüfung ist fehlgeschlagen.");
+    } finally {
+      setReviewLoading(null);
+    }
+  }
+
+  function decideSuggestion(index: number, accept: boolean) {
+    if (!review) return;
+    const suggestion = review.suggestions[index];
+    if (accept) {
+      const draft = draftScripts[review.topic];
+      const current = (review.field === "preparationQuestions" ? draft?.preparationQuestions ?? draft?.pkvHealthQuestions : draft?.[review.field]) ?? "";
+      if (!current.includes(suggestion.quote)) {
+        setNotice("Diese Stelle wurde im Text bereits geändert und kann nicht mehr ersetzt werden.");
+        return;
+      }
+      const next = current.replace(suggestion.quote, () => suggestion.replacement).replace(/\n{3,}/g, "\n\n").trim();
+      const versionKey = `${review.topic}::${review.field}`;
+      setLastCampaignVersions((versions) => ({ ...versions, [versionKey]: current }));
+      setDraftScripts((drafts) => ({ ...drafts, [review.topic]: { ...drafts[review.topic], [review.field]: next } }));
+    }
+    setReview({
+      ...review,
+      suggestions: review.suggestions.map((entry, i) => i === index ? { ...entry, status: accept ? "übernommen" : "verworfen" } : entry),
+    });
+  }
+
+  function restoreCampaignField(topic: Topic, field: CampaignVersionField) {
+    const versionKey = `${topic}::${field}`;
+    const previous = lastCampaignVersions[versionKey];
+    if (previous === undefined) return;
+
+    setDraftScripts((drafts) => ({ ...drafts, [topic]: { ...drafts[topic], [field]: previous } }));
+    setLastCampaignVersions((versions) => {
+      const next = { ...versions };
+      delete next[versionKey];
+      return next;
+    });
+    setNotice("Letzte Version wiederhergestellt. Zum Übernehmen die Kampagne speichern.");
+  }
+
+  function renderReviewButton(field: ReviewField) {
+    if (sharedCampaignReadOnly) return null;
+    const versionKey = `${detailTopic}::${field}`;
+    return (
+      <div className="playbook-action-row">
+        <button type="button" className="btn" disabled={busy || reviewLoading !== null} onClick={() => void runReview(field)}>
+          {reviewLoading === field ? "Gloria prüft …" : "Text prüfen & Verbesserungen vorschlagen"}
+        </button>
+        <button
+          type="button"
+          className="btn playbook-reset"
+          disabled={busy || reviewLoading !== null || lastCampaignVersions[versionKey] === undefined}
+          title="Den Text vor der letzten übernommenen Verbesserung wiederherstellen."
+          onClick={() => restoreCampaignField(detailTopic, field)}
+        >
+          Zurücksetzen
+        </button>
+      </div>
+    );
+  }
+
+  function renderHighlightedQuote(field: ReviewField, topic: Topic, quote: string) {
+    const draft = draftScripts[topic];
+    const text = (field === "preparationQuestions" ? draft?.preparationQuestions ?? draft?.pkvHealthQuestions : draft?.[field]) ?? "";
+    const index = text.indexOf(quote);
+    if (index < 0) return <mark>{quote}</mark>;
+    const lineStart = text.lastIndexOf("\n", index) + 1;
+    const lineEndRaw = text.indexOf("\n", index + quote.length);
+    const lineEnd = lineEndRaw < 0 ? text.length : lineEndRaw;
+    return (
+      <>
+        {text.slice(lineStart, index)}<mark>{quote}</mark>{text.slice(index + quote.length, lineEnd)}
+      </>
+    );
+  }
+
+  async function submitTicket() {
+    if (!reportTicketTarget) return;
+    if (ticketNote.trim().length < 5) {
+      setNotice("Bitte kurz schildern, was bei diesem Report nicht passt.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch("/api/tickets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reportId: reportTicketTarget.id, note: ticketNote }),
+      });
+      const payload = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(payload.error || "Meldung fehlgeschlagen.");
+      setNotice("Der Report wurde dem Master gemeldet. Vielen Dank!");
+      setReportTicketTarget(null);
+      setTicketNote("");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Meldung fehlgeschlagen.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const loadTickets = useCallback(async () => {
+    try {
+      const response = await fetch("/api/tickets", { cache: "no-store" });
+      const payload = (await response.json()) as { tickets?: ReportTicket[]; error?: string };
+      if (!response.ok) throw new Error(payload.error || "Tickets konnten nicht geladen werden.");
+      setTickets(payload.tickets || []);
+      setTicketsError(null);
+    } catch (error) {
+      setTicketsError(error instanceof Error ? error.message : "Tickets konnten nicht geladen werden.");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeView === "tickets" && currentUser) void loadTickets();
+  }, [activeView, currentUser, loadTickets]);
+
+  async function updateTicket(id: string, patch: { status?: ReportTicket["status"]; masterNote?: string }) {
+    const response = await fetch("/api/tickets", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, ...patch }),
+    });
+    if (!response.ok) {
+      setNotice("Ticket konnte nicht aktualisiert werden.");
+      return;
+    }
+    await loadTickets();
+  }
+
+  async function removeTicket(id: string) {
+    if (!confirm("Ticket wirklich löschen?")) return;
+    const response = await fetch(`/api/tickets?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (!response.ok) {
+      setNotice("Ticket konnte nicht gelöscht werden.");
+      return;
+    }
+    await loadTickets();
+  }
+
+  async function generateIcebreaker(topic: Topic) {
+    const draft = draftScripts[topic];
+    const previous = draft?.icebreakerText ?? DEFAULT_ICEBREAKER;
+    setBusy(true);
+    try {
+      const response = await fetch("/api/topic-policies/icebreaker", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic, current: draft?.icebreakerText ?? DEFAULT_ICEBREAKER }),
+      });
+      const payload = (await response.json()) as { icebreaker?: string; error?: string };
+      if (!response.ok || !payload.icebreaker) {
+        throw new Error(payload.error || "Eisbrecher konnte nicht erstellt werden.");
+      }
+      const icebreaker = payload.icebreaker;
+      setLastCampaignVersions((versions) => ({ ...versions, [`${topic}::icebreakerText`]: previous }));
+      setDraftScripts((current) => ({ ...current, [topic]: { ...current[topic], icebreakerText: icebreaker } }));
+      setNotice("Neuer Eisbrecher eingefügt. Zum Übernehmen die Kampagne speichern.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Eisbrecher konnte nicht erstellt werden.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function saveScript(topic: Topic) {
@@ -2122,9 +2416,9 @@ export default function HomePage() {
       new Set(
         (currentUserAllowedTopics.length
           ? currentUserAllowedTopics
-          : [...TOPICS, ...Object.keys(draftScripts)])
+          : [...(currentUser?.role === "master" ? TOPICS : []), ...Object.keys(draftScripts)])
           .map((topic) => topic.trim())
-          .filter(Boolean),
+          .filter((topic) => Boolean(topic) && (currentUser?.role === "master" || !isSharedCampaignTopic(topic) || currentUserAllowedTopics.includes(topic))),
       ),
     );
 
@@ -2721,6 +3015,7 @@ export default function HomePage() {
         calendar: "Kalender",
         settings: "Einstellungen",
         compliance: "Compliance & Ablauf",
+        tickets: "Tickets",
       }[activeView]}
       note={notice}
       loading={loading}
@@ -3266,6 +3561,7 @@ export default function HomePage() {
                 <p className="call-report-summary" title={summary}>{summary || "Keine Zusammenfassung verfügbar."}</p>
                 <div className="call-report-actions">
                   <button type="button" className="btn ghost" onClick={() => setSelectedReport(report)} aria-label={`Details für ${report.company} öffnen`}>Details</button>
+                  <button type="button" className="btn ghost" onClick={() => { setTicketNote(""); setReportTicketTarget(report); }} disabled={busy} title="Problem mit diesem Report melden">Melden</button>
                   <button type="button" className="btn danger" onClick={() => void deleteReport(report.id)} disabled={busy} title="Report löschen" aria-label={`Report für ${report.company} löschen`}>🗑</button>
                 </div>
               </li>;
@@ -3274,6 +3570,89 @@ export default function HomePage() {
           </div>
         </section>
 
+      </section>
+      ) : null}
+
+      {reportTicketTarget ? (
+        <div className="modal-overlay" role="dialog" aria-modal="true">
+          <div className="modal">
+            <button type="button" className="modal-close" onClick={() => setReportTicketTarget(null)} aria-label="Schließen">×</button>
+            <h3>Report melden</h3>
+            <p>{reportTicketTarget.company} · {reportTicketTarget.topic} · {formatDate(reportTicketTarget.conversationDate)}</p>
+            <label>Was passt bei diesem Report nicht?
+              <textarea rows={5} value={ticketNote} onChange={(event) => setTicketNote(event.target.value)} placeholder="Bitte kurz schildern, was schiefgelaufen ist." />
+            </label>
+            <div className="call-report-actions">
+              <button type="button" className="btn" disabled={busy} onClick={() => void submitTicket()}>Melden</button>
+              <button type="button" className="btn ghost" onClick={() => setReportTicketTarget(null)}>Abbrechen</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {review ? (
+        <div className="modal-overlay" role="dialog" aria-modal="true">
+          <div className="modal">
+            <button type="button" className="modal-close" onClick={() => setReview(null)} aria-label="Schließen">×</button>
+            <h3>Verbesserungsvorschläge: {REVIEW_FIELD_LABELS[review.field]}</h3>
+            <p>Änderungen werden erst mit „Kampagne speichern“ übernommen.</p>
+            {review.suggestions.map((entry, index) => (
+              <div key={index} className="workspace-card" style={{ marginBottom: 12, padding: 12, opacity: entry.status === "offen" ? 1 : 0.6 }}>
+                <p style={{ whiteSpace: "pre-wrap" }}>{renderHighlightedQuote(review.field, review.topic, entry.quote)}</p>
+                <p><strong>Problem:</strong> {entry.problem}</p>
+                <p><strong>Vorschlag:</strong> {entry.replacement || "(Stelle entfernen)"}</p>
+                {entry.status === "offen" ? (
+                  <div className="call-report-actions">
+                    <button type="button" className="btn" onClick={() => decideSuggestion(index, true)}>Übernehmen</button>
+                    <button type="button" className="btn ghost" onClick={() => decideSuggestion(index, false)}>Verwerfen</button>
+                  </div>
+                ) : <em>{entry.status}</em>}
+              </div>
+            ))}
+            <button type="button" className="btn ghost" onClick={() => setReview(null)}>Fertig</button>
+          </div>
+        </div>
+      ) : null}
+
+      {activeView === "tickets" && currentUser ? (
+      <section className="workspace-page top-section">
+        <div className="workspace-intro"><h2>Tickets</h2><p>{currentUser.role === "master" ? "Von Nutzern gemeldete Gesprächsreports." : "Ihre gemeldeten Gesprächsreports und deren Bearbeitungsstatus."}</p></div>
+        {(() => {
+          const open = tickets.filter((t) => t.status === "offen").length;
+          const inReview = tickets.filter((t) => t.status === "in Prüfung").length;
+          const done = tickets.filter((t) => t.status === "erledigt").length;
+          const durations = tickets.filter((t) => t.closedAt).map((t) => new Date(t.closedAt as string).getTime() - new Date(t.createdAt).getTime()).filter((ms) => ms >= 0);
+          const avgLabel = durations.length ? formatTicketDuration(durations.reduce((a, b) => a + b, 0) / durations.length) : "–";
+          return (
+            <div className="workspace-metrics four" aria-label="Ticketübersicht">
+              <div className="workspace-metric"><span className="workspace-metric-icon" aria-hidden="true">✉</span><div><strong>{tickets.length}</strong><span>Tickets gesamt</span></div></div>
+              <div className="workspace-metric"><span className="ticket-dot grey" aria-hidden="true" /><div><strong>{open}</strong><span>Offen</span></div></div>
+              <div className="workspace-metric"><span className="ticket-dot yellow" aria-hidden="true" /><div><strong>{inReview}</strong><span>In Prüfung</span></div></div>
+              <div className="workspace-metric"><span className="ticket-dot green" aria-hidden="true" /><div><strong>{done}</strong><span>Erledigt · Ø Dauer {avgLabel}</span></div></div>
+            </div>
+          );
+        })()}
+        {ticketsError ? <p>{ticketsError}</p> : null}
+        {tickets.length === 0 && !ticketsError ? <p className="subtle">Keine Tickets vorhanden.</p> : (
+          <ul className="ticket-list">
+            {tickets.map((ticket) => (
+              <li key={ticket.id}>
+                <button type="button" className="ticket-row" onClick={() => { setSelectedTicketId(ticket.id); setSelectedReport(ticket.report as unknown as DashboardData["reports"][number]); }}>
+                  <span className={`ticket-dot ${ticketDotClass(ticket.status)}`} title={ticket.status} aria-label={`Status: ${ticket.status}`} />
+                  <span className="ticket-row-main">
+                    <strong>{ticket.report.company}</strong>
+                    <small>{ticket.report.topic}{currentUser.role === "master" ? ` · ${ticket.reporterName}` : ""}</small>
+                  </span>
+                  <span className="ticket-row-note" title={ticket.note}>{ticket.note}</span>
+                  <span className="ticket-row-dates">
+                    <small>Gemeldet {formatDate(ticket.createdAt)}</small>
+                    <small>{ticket.closedAt ? `Erledigt ${formatDate(ticket.closedAt)}` : ticket.status}</small>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
       ) : null}
 
@@ -3682,144 +4061,331 @@ export default function HomePage() {
                       <p className="subtle">
                         Gib Gloria einen konkreten Auftrag. Sie nutzt das Fachwissen als Grundlage und führt das Gespräch passend zur Reaktion des Gegenübers – nicht als abgelesenes Skript.
                       </p>
-                      {detailTopic === "Outbound Bestandskunden (Jahresgespräch)" ? (
-                        <div className="top-gap">
-                          <button type="button" className="btn ghost" disabled={busy || sharedCampaignReadOnly} onClick={() => {
-                            const preset = topicPolicyDefaults.find((policy) => policy.id === "skript-outbound-bestandskunden-jahresgespraech");
-                            if (!preset || !window.confirm("Die Jahresgespräch-Vorlage ersetzt die bisherigen Gesprächsanweisungen im Entwurf. Wissensquellen bleiben erhalten. Erst „Kampagne speichern“ übernimmt die Änderung. Fortfahren?")) return;
-                            setDraftScripts((current) => {
-                              const existing = current[detailTopic];
-                              return { ...current, [detailTopic]: {
-                                ...buildDraftFromPreset(detailTopic),
-                                ...preset,
-                                id: existing.id,
-                                topic: existing.topic,
-                                sourceTopic: existing.sourceTopic,
-                                knowledgeSources: existing.knowledgeSources || [],
-                                knowledgeContent: existing.knowledgeContent,
-                                knowledgeFetchedAt: existing.knowledgeFetchedAt,
-                                knowledgeFetchError: existing.knowledgeFetchError,
-                              } };
-                            });
-                            setSaveStatus(null);
-                          }}>Neue Jahresgespräch-Vorlage laden</button>
-                          <p className="subtle">Lädt die Vorlage nur in den Entwurf. Vorhandene Kundendaten und Gesprächsberichte bleiben unverändert.</p>
-                          <p className="subtle"><strong>Gesprächsablauf und Terminvereinbarung:</strong> Die Vorgaben stehen im Auftrag und in den Gesprächsregeln unten. Der Kalender blockiert 90 Minuten einschließlich möglicher Wegezeit; das Gespräch selbst dauert etwa 30 bis 60 Minuten.</p>
-                          <p className="subtle"><strong>Gesprächsdokumentation:</strong> Ergebnis, Zusammenfassung, vereinbarter Termin und Gesprächsform werden im vorhandenen Gesprächsreport festgehalten. Vorbereitungsangaben erscheinen in der Gesprächszusammenfassung beziehungsweise im Protokoll.</p>
-                        </div>
-                      ) : null}
-                      <div className="playbook-grid">
-                        <label>
-                          Kampagnenname
-                          <input value={detailTopic} readOnly aria-readonly="true" />
-                        </label>
-                        <label>
-                          Auftrag für Gloria
-                          <textarea
-                            value={activeDraft.callObjective ?? ""}
-                            readOnly={sharedCampaignReadOnly}
-                            rows={5}
-                            maxLength={5000}
-                            placeholder={"Beispiel: Finde heraus, ob ein Beratungstermin zum Thema sinnvoll ist. Erkläre den passenden Nutzen mit dem Kampagnenwissen und vereinbare bei echtem Interesse einen Termin. Bei Ablehnung respektvoll beenden."}
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], callObjective: event.target.value },
-                            }))}
-                          />
-                          <span className="subtle">
-                            Beschreibe das gewünschte Ergebnis und wichtige Schwerpunkte (maximal 5.000 Zeichen). Gloria verfolgt diesen Auftrag flexibel, beantwortet erst die Anliegen der Person und nutzt die Wissensquellen für passende, belegte Antworten.
-                          </span>
-                        </label>
-                        <label>
-                          Zielgruppe
-                          <textarea
-                            value={activeDraft.targetAudience ?? ""}
-                            readOnly={sharedCampaignReadOnly}
-                            rows={3}
-                            maxLength={2000}
-                            placeholder="Für wen ist das Angebot besonders relevant? Keine Eigenschaften einzelner Personen unterstellen."
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], targetAudience: event.target.value },
-                            }))}
-                          />
-                          <span className="subtle">
-                            Beschreibe die passende Zielgruppe allgemein, nicht einzelne angerufene Personen.
-                          </span>
-                        </label>
-                        <label>
-                          Produkt- oder Angebotskonzept
-                          <textarea
-                            value={activeDraft.productConcept ?? ""}
-                            readOnly={sharedCampaignReadOnly}
-                            rows={5}
-                            maxLength={5000}
-                            placeholder="Welche Leistung oder welches Konzept steht dahinter? Was ist enthalten und was sollte Gloria nicht versprechen?"
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], productConcept: event.target.value },
-                            }))}
-                          />
-                          <span className="subtle">
-                            Hinterlege die fachlichen Eckpunkte, auf die Gloria sich bei passenden Fragen stützen kann.
-                          </span>
-                        </label>
-                        <label className="full-row">
-                          Verbindliche Gesprächsregeln
-                          <textarea
-                            value={activeDraft.conversationGuardrails ?? ""}
-                            rows={5}
-                            readOnly={sharedCampaignReadOnly}
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], conversationGuardrails: event.target.value },
-                            }))}
-                          />
-                        </label>
-                        <label className="full-row">
-                          Fragen nach bestätigtem Termin
-                          <span className="subtle">Eine Frage pro Zeile. Gloria fragt sie erst nach Terminbestätigung und Zustimmung ab.</span>
-                          <textarea
-                            value={activeDraft.preparationQuestions ?? activeDraft.pkvHealthQuestions ?? ""}
-                            readOnly={sharedCampaignReadOnly}
-                            rows={6}
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: { ...current[detailTopic], preparationQuestions: event.target.value },
-                            }))}
-                          />
-                        </label>
-                        <label className="full-row">
-                          Webseiten als Wissensquellen
-                          <span className="subtle">
-                            Bis zu 6 öffentliche HTTPS-Startseiten, eine URL pro Zeile. Gloria übernimmt auch verlinkte Unterseiten derselben Website (maximal 100 Seiten pro Kampagne). Inhalte werden beim Speichern geladen und danach täglich aktualisiert.
-                          </span>
-                          <textarea
-                            value={(activeDraft.knowledgeSources || []).join("\n")}
-                            readOnly={sharedCampaignReadOnly}
-                            rows={4}
-                            placeholder={"https://example.de/leistungen\nhttps://example.de/faq"}
-                            onChange={(event) => setDraftScripts((current) => ({
-                              ...current,
-                              [detailTopic]: {
-                                ...current[detailTopic],
-                                knowledgeSources: event.target.value
-                                  .split(/\r?\n/)
-                                  .map((source) => source.trim())
-                                  .filter(Boolean),
-                              },
-                            }))}
-                          />
-                          {activeDraft.knowledgeSources?.length ? (
-                            <span className="subtle" role="status">
-                              {activeDraft.knowledgeFetchError
-                                ? `Letzter Abruf fehlgeschlagen: ${activeDraft.knowledgeFetchError}`
-                                : activeDraft.knowledgeFetchedAt
-                                  ? `Wissensseiten zuletzt aktualisiert: ${new Date(activeDraft.knowledgeFetchedAt).toLocaleString("de-DE")}`
-                                  : "Wissensseiten werden beim Speichern erstmals geladen."}
-                            </span>
-                          ) : null}
-                        </label>
+                      <div className="playbook-settings-sections">
+                        <details className="playbook-settings-section">
+                          <summary><strong>Kampagnenname</strong></summary>
+                          <div className="playbook-settings-content">
+                            <label>
+                              Zugeordnetes Kampagnenthema
+                              <input value={detailTopic} readOnly aria-readonly="true" />
+                            </label>
+                          </div>
+                        </details>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Worker Profil</strong></summary>
+                          <div className="playbook-settings-content">
+                            <p className="subtle">
+                              Diese editierbaren Felder bilden die themenspezifische Worker-Kopie. Die grauen Felder zeigen feste globale Regeln; technische Abläufe bleiben im Worker-Code.
+                            </p>
+                            <h4 className="sub-heading">Für dieses Kampagnenthema anpassbar</h4>
+                            <label>
+                              Auftreten und Persönlichkeit
+                              <textarea
+                                value={activeDraft.workerPersonality ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={4}
+                                maxLength={3000}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], workerPersonality: event.target.value },
+                                }))}
+                              />
+                            </label>
+                            <label>
+                              Dialog- und Gesprächsführung
+                              <textarea
+                                value={activeDraft.workerConversationFlow ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={4}
+                                maxLength={3000}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], workerConversationFlow: event.target.value },
+                                }))}
+                              />
+                            </label>
+                            <label>
+                              Fragen, Einwände und Ablehnungen
+                              <textarea
+                                value={activeDraft.workerObjectionHandling ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={4}
+                                maxLength={3000}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], workerObjectionHandling: event.target.value },
+                                }))}
+                              />
+                            </label>
+                            <label>
+                              Empfang und Übergabe
+                              <textarea
+                                value={activeDraft.workerReceptionHandling ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={4}
+                                maxLength={3000}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], workerReceptionHandling: event.target.value },
+                                }))}
+                              />
+                            </label>
+                            <h4 className="sub-heading top-gap">Feste Worker-Vorgaben – nicht bearbeitbar</h4>
+                            <p className="subtle">
+                              Diese globalen Regeln gelten für alle Kampagnen. Zustandsabhängige Termin-, Anruf- und Tool-Logik wird zusätzlich im Worker-Code umgesetzt.
+                            </p>
+                            <div className="worker-fixed-fields">
+                              {FIXED_WORKER_PROFILE_FIELDS.map((field) => (
+                                <label key={field.title}>
+                                  {field.title}
+                                  <textarea value={field.text} disabled readOnly rows={3} />
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                        </details>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Auftrag für Gloria</strong></summary>
+                          <div className="playbook-settings-content">
+                            {detailTopic === "Outbound Bestandskunden (Jahresgespräch)" ? (
+                              <div className="top-gap">
+                                <button type="button" className="btn ghost" disabled={busy || sharedCampaignReadOnly} onClick={() => {
+                                  const preset = topicPolicyDefaults.find((policy) => policy.id === "skript-outbound-bestandskunden-jahresgespraech");
+                                  if (!preset || !window.confirm("Die Jahresgespräch-Vorlage ersetzt die bisherigen Gesprächsanweisungen im Entwurf. Wissensquellen bleiben erhalten. Erst „Kampagne speichern“ übernimmt die Änderung. Fortfahren?")) return;
+                                  setDraftScripts((current) => {
+                                    const existing = current[detailTopic];
+                                    return { ...current, [detailTopic]: {
+                                      ...buildDraftFromPreset(detailTopic),
+                                      ...preset,
+                                      id: existing.id,
+                                      topic: existing.topic,
+                                      sourceTopic: existing.sourceTopic,
+                                      knowledgeSources: existing.knowledgeSources || [],
+                                      knowledgeContent: existing.knowledgeContent,
+                                      knowledgeFetchedAt: existing.knowledgeFetchedAt,
+                                      knowledgeFetchError: existing.knowledgeFetchError,
+                                    } };
+                                  });
+                                  setSaveStatus(null);
+                                }}>Neue Jahresgespräch-Vorlage laden</button>
+                                <p className="subtle">Lädt die Vorlage nur in den Entwurf. Vorhandene Kundendaten und Gesprächsberichte bleiben unverändert.</p>
+                              </div>
+                            ) : null}
+                            <label>
+                              Gesprächsauftrag
+                              <textarea
+                                value={activeDraft.callObjective ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={5}
+                                maxLength={5000}
+                                placeholder={"Beispiel: Finde heraus, ob ein Beratungstermin zum Thema sinnvoll ist. Erkläre den passenden Nutzen mit dem Kampagnenwissen und vereinbare bei echtem Interesse einen Termin. Bei Ablehnung respektvoll beenden."}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], callObjective: event.target.value },
+                                }))}
+                              />
+                              {renderReviewButton("callObjective")}
+                              <span className="subtle">
+                                Beschreibe das gewünschte Ergebnis und wichtige Schwerpunkte (maximal 5.000 Zeichen). Gloria verfolgt diesen Auftrag flexibel, beantwortet erst die Anliegen der Person und nutzt die Wissensquellen für passende, belegte Antworten.
+                              </span>
+                            </label>
+                            <label>
+                              Zielgruppe
+                              <textarea
+                                value={activeDraft.targetAudience ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={3}
+                                maxLength={2000}
+                                placeholder="Für wen ist das Angebot besonders relevant? Keine Eigenschaften einzelner Personen unterstellen."
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], targetAudience: event.target.value },
+                                }))}
+                              />
+                              <span className="subtle">Beschreibe die passende Zielgruppe allgemein, nicht einzelne angerufene Personen.</span>
+                            </label>
+                            <label>
+                              Produkt- oder Angebotskonzept
+                              <textarea
+                                value={activeDraft.productConcept ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={5}
+                                maxLength={5000}
+                                placeholder="Welche Leistung oder welches Konzept steht dahinter? Was ist enthalten und was sollte Gloria nicht versprechen?"
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], productConcept: event.target.value },
+                                }))}
+                              />
+                              <span className="subtle">Hinterlege die fachlichen Eckpunkte, auf die Gloria sich bei passenden Fragen stützen kann.</span>
+                            </label>
+                            {detailTopic === "Outbound Bestandskunden (Jahresgespräch)" ? (
+                              <>
+                                <p className="subtle"><strong>Gesprächsablauf und Terminvereinbarung:</strong> Die Vorgaben stehen im Auftrag und in den Gesprächsregeln. Der Kalender blockiert 90 Minuten einschließlich möglicher Wegezeit; das Gespräch selbst dauert etwa 30 bis 60 Minuten.</p>
+                                <p className="subtle"><strong>Gesprächsdokumentation:</strong> Ergebnis, Zusammenfassung, vereinbarter Termin und Gesprächsform werden im vorhandenen Gesprächsreport festgehalten. Vorbereitungsangaben erscheinen in der Gesprächszusammenfassung beziehungsweise im Protokoll.</p>
+                              </>
+                            ) : null}
+                          </div>
+                        </details>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Sprechstil</strong></summary>
+                          <div className="playbook-settings-content">
+                            <label>
+                              Sprechstil auswählen
+                              <select
+                                value={activeDraft.speakingStyle ?? ""}
+                                disabled={sharedCampaignReadOnly}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], speakingStyle: (event.target.value || undefined) as TopicPolicyConfig["speakingStyle"] },
+                                }))}
+                              >
+                                <option value="">Standard</option>
+                                <option value="neutral">Sachlich und professionell</option>
+                                <option value="warm">Warm und persönlich</option>
+                                <option value="concise">Besonders kurz</option>
+                              </select>
+                              <span className="subtle">{SPEAKING_STYLE_HINTS[activeDraft.speakingStyle ?? ""] ?? SPEAKING_STYLE_HINTS[""]}</span>
+                            </label>
+                          </div>
+                        </details>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Begrüßung beim Entscheider</strong></summary>
+                          <div className="playbook-settings-content">
+                            <label>
+                              Begrüßungsform
+                              <select
+                                value={activeDraft.greetingStyle === "plain" ? "plain" : "icebreaker"}
+                                disabled={sharedCampaignReadOnly}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], greetingStyle: event.target.value as TopicPolicyConfig["greetingStyle"] },
+                                }))}
+                              >
+                                <option value="icebreaker">Mit Eisbrecher</option>
+                                <option value="plain">Ohne Eisbrecher</option>
+                              </select>
+                              <span className="subtle">Gilt nur für das erste Gespräch mit dem Entscheider, nicht am Empfang und nicht bei Rückrufen.</span>
+                            </label>
+                          </div>
+                        </details>
+
+                        {activeDraft.greetingStyle !== "plain" ? (
+                          <details className="playbook-settings-section">
+                            <summary><strong>Eisbrecher-Satz</strong></summary>
+                            <div className="playbook-settings-content">
+                              <label>
+                                Eisbrecher-Satz
+                                <input
+                                  value={activeDraft.icebreakerText ?? DEFAULT_ICEBREAKER}
+                                  readOnly={sharedCampaignReadOnly}
+                                  maxLength={300}
+                                  onChange={(event) => setDraftScripts((current) => ({
+                                    ...current,
+                                    [detailTopic]: { ...current[detailTopic], icebreakerText: event.target.value },
+                                  }))}
+                                />
+                                {!sharedCampaignReadOnly ? (
+                                  <div className="playbook-action-row">
+                                    <button type="button" className="btn" disabled={busy} onClick={() => void generateIcebreaker(detailTopic)}>
+                                      Neuen Eisbrecher von Gloria generieren
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn playbook-reset"
+                                      disabled={busy || lastCampaignVersions[`${detailTopic}::icebreakerText`] === undefined}
+                                      title="Den Eisbrecher vor der letzten Generierung wiederherstellen."
+                                      onClick={() => restoreCampaignField(detailTopic, "icebreakerText")}
+                                    >
+                                      Zurücksetzen
+                                    </button>
+                                  </div>
+                                ) : null}
+                                <span className="subtle">Ein kurzer, harmloser Satz. Du kannst ihn selbst ändern oder von Gloria einen neuen Vorschlag erstellen lassen.</span>
+                              </label>
+                            </div>
+                          </details>
+                        ) : null}
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Verbindliche Gesprächsregeln</strong></summary>
+                          <div className="playbook-settings-content">
+                            <label>
+                              Gesprächsregeln
+                              <textarea
+                                value={activeDraft.conversationGuardrails ?? ""}
+                                rows={5}
+                                readOnly={sharedCampaignReadOnly}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], conversationGuardrails: event.target.value },
+                                }))}
+                              />
+                              {renderReviewButton("conversationGuardrails")}
+                            </label>
+                          </div>
+                        </details>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Fragen</strong></summary>
+                          <div className="playbook-settings-content">
+                            <label>
+                              Fragen nach bestätigtem Termin
+                              <span className="subtle">Eine Frage pro Zeile, wörtlich so, wie Gloria sie stellt – keine Anweisungen. Gloria fragt sie erst nach Terminbestätigung und Zustimmung ab. Fragen zu Adresse oder Parken werden bei digitalen Terminen automatisch übersprungen.</span>
+                              <textarea
+                                value={activeDraft.preparationQuestions ?? activeDraft.pkvHealthQuestions ?? ""}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={6}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: { ...current[detailTopic], preparationQuestions: event.target.value },
+                                }))}
+                              />
+                              {renderReviewButton("preparationQuestions")}
+                            </label>
+                          </div>
+                        </details>
+
+                        <details className="playbook-settings-section">
+                          <summary><strong>Wissensquellen</strong></summary>
+                          <div className="playbook-settings-content">
+                            <label>
+                              Webseiten als Wissensquellen
+                              <span className="subtle">
+                                Bis zu 6 öffentliche HTTPS-Startseiten, eine URL pro Zeile. Gloria übernimmt auch verlinkte Unterseiten derselben Website (maximal 100 Seiten pro Kampagne). Inhalte werden beim Speichern geladen und danach täglich aktualisiert.
+                              </span>
+                              <textarea
+                                value={(activeDraft.knowledgeSources || []).join("\n")}
+                                readOnly={sharedCampaignReadOnly}
+                                rows={4}
+                                placeholder={"https://example.de/leistungen\nhttps://example.de/faq"}
+                                onChange={(event) => setDraftScripts((current) => ({
+                                  ...current,
+                                  [detailTopic]: {
+                                    ...current[detailTopic],
+                                    knowledgeSources: event.target.value
+                                      .split(/\r?\n/)
+                                      .map((source) => source.trim())
+                                      .filter(Boolean),
+                                  },
+                                }))}
+                              />
+                              {activeDraft.knowledgeSources?.length ? (
+                                <span className="subtle" role="status">
+                                  {activeDraft.knowledgeFetchError
+                                    ? `Letzter Abruf fehlgeschlagen: ${activeDraft.knowledgeFetchError}`
+                                    : activeDraft.knowledgeFetchedAt
+                                      ? `Wissensseiten zuletzt aktualisiert: ${new Date(activeDraft.knowledgeFetchedAt).toLocaleString("de-DE")}`
+                                      : "Wissensseiten werden beim Speichern erstmals geladen."}
+                                </span>
+                              ) : null}
+                            </label>
+                          </div>
+                        </details>
                       </div>
                       <div className="row top-gap">
                         <button className="btn" onClick={() => void saveScript(detailTopic)} disabled={busy || sharedCampaignReadOnly}>
@@ -4735,6 +5301,7 @@ export default function HomePage() {
       })()}
 
       {selectedReport && (() => {
+        const openTicket = selectedTicketId ? tickets.find((entry) => entry.id === selectedTicketId) : undefined;
         const conversationLines = buildConversationLines(selectedReport.summary || "");
         const timelineEntries = transcriptEvents.length > 0
           ? transcriptEvents
@@ -4758,9 +5325,36 @@ export default function HomePage() {
           : null;
 
         return (
-          <div className="modal-overlay" onClick={() => setSelectedReport(null)}>
+          <div className="modal-overlay" onClick={() => { setSelectedReport(null); setSelectedTicketId(null); }}>
             <div className="modal" onClick={(event) => event.stopPropagation()}>
-              <button className="modal-close" onClick={() => setSelectedReport(null)}>✕</button>
+              <button className="modal-close" onClick={() => { setSelectedReport(null); setSelectedTicketId(null); }}>✕</button>
+              {openTicket && openTicket.reportId === selectedReport.id ? (
+                <div className="ticket-panel">
+                  <div className="ticket-panel-head">
+                    <span className={`ticket-dot ${ticketDotClass(openTicket.status)}`} aria-hidden="true" />
+                    <strong>Ticket: {openTicket.status}</strong>
+                  </div>
+                  <p className="subtle">Gemeldet von {openTicket.reporterName || "–"} am {formatDate(openTicket.createdAt)} · Abschließend bearbeitet: {openTicket.closedAt ? formatDate(openTicket.closedAt) : "noch nicht"}</p>
+                  <p className="summary-box" style={{ whiteSpace: "pre-wrap" }}><strong>Hinweis des Nutzers:</strong>{"\n"}{openTicket.note}</p>
+                  {currentUser?.role === "master" ? (
+                    <div className="ticket-panel-controls">
+                      <label>Status
+                        <select value={openTicket.status} onChange={(event) => void updateTicket(openTicket.id, { status: event.target.value as ReportTicket["status"] })}>
+                          <option value="offen">offen</option>
+                          <option value="in Prüfung">in Prüfung</option>
+                          <option value="erledigt">erledigt</option>
+                        </select>
+                      </label>
+                      <label>Notiz / Rückmeldung
+                        <textarea rows={2} defaultValue={openTicket.masterNote} onBlur={(event) => { if (event.target.value !== openTicket.masterNote) void updateTicket(openTicket.id, { masterNote: event.target.value }); }} />
+                      </label>
+                      <button type="button" className="btn danger" onClick={() => { void removeTicket(openTicket.id); setSelectedReport(null); setSelectedTicketId(null); }}>Ticket löschen</button>
+                    </div>
+                  ) : openTicket.masterNote ? (
+                    <p className="summary-box" style={{ whiteSpace: "pre-wrap" }}><strong>Rückmeldung:</strong>{"\n"}{openTicket.masterNote}</p>
+                  ) : null}
+                </div>
+              ) : null}
               <h2>{selectedReport.company}</h2>
               <div className="row" style={{ marginTop: 8 }}>
                 <span className={`status ${selectedReport.outcome === "Absage" ? "absage" : selectedReport.outcome === "Wiedervorlage" ? "wiedervorlage" : ""}`} title={formatOutcomeLabel(selectedReport.outcome)}>
@@ -4922,6 +5516,7 @@ export default function HomePage() {
                 </div>
 
                 {/* Delete whole report */}
+                {!openTicket ? (
                 <div className="report-detail-field report-detail-full" style={{ borderTop: "1px solid var(--mist-200)", paddingTop: 14, marginTop: 4 }}>
                   <button
                     className="btn danger"
@@ -4929,6 +5524,7 @@ export default function HomePage() {
                     disabled={busy}
                   >Report komplett löschen</button>
                 </div>
+                ) : null}
               </div>
             </div>
           </div>
