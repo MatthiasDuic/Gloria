@@ -459,7 +459,7 @@ function getRecommendedTopicPolicyPreset(topic: Topic): Partial<TopicPolicyConfi
 
   if (normalized === "private krankenversicherung") {
     return {
-      callObjective: "Vereinbare bei echtem Interesse einen unverbindlichen Kennenlern- und Analyse-Termin vor Ort mit Herrn Duic. Erkläre den persönlichen Nutzen kurz und transparent. Keine individuelle Beratung oder Abschluss am Telefon.",
+      callObjective: "Vereinbare bei echtem Interesse einen unverbindlichen Kennenlern- und Analyse-Termin vor Ort mit Herrn Duic. Erkläre den persönlichen Nutzen kurz und transparent. Führe bei Interesse den Zehn-Jahres-Ausblick aus dem heutigen Monatsbeitrag durch und keine individuelle Beratung oder keinen Abschluss am Telefon.",
       targetAudience: "Privat Krankenversicherte, für die die langfristige Beitragsentwicklung und Bezahlbarkeit im Ruhestand relevant sind. Den Versicherungsstatus nicht unterstellen; bei gesetzlich Versicherten keine PKV-Beratung aufdrängen.",
       productConcept: "Drei Schritte: 1) Kennenlernen, Ist-Zustand aufnehmen und Beitragsentwicklung anhand persönlicher Daten und historischer Werte bis zum Ruhestand einordnen. 2) Ein individuelles Konzept mit möglichen Ansätzen wie Tarifprüfung, Altersrückstellungen und Beitragsentlastung vorstellen; steuerliche Aspekte nur prüfen, nicht versprechen. 3) Offene Fragen klären und über das weitere Vorgehen entscheiden. Keine Garantie oder Abschlusszusage.",
       topicSummary: [

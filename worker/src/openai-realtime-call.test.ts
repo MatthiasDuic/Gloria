@@ -1651,6 +1651,16 @@ test("requires the contribution and exact projection before scheduling, not mere
   assert.doesNotMatch(buildRealtimeInstructions(ctx), /VERBINDLICHER SCHRITT VOR KONZEPT UND TERMIN/);
 });
 
+test("activates projection for saved private insurance campaigns even with an older generic objective", () => {
+  const ctx = buildPkvContext();
+  ctx.callObjective = "Vereinbare einen unverbindlichen Kennenlerntermin.";
+  ctx.transcript = [
+    { role: "assistant", text: "Wie hoch ist Ihr aktueller Monatsbeitrag?", at: 1 },
+    { role: "user", text: "480 Euro.", at: 2 },
+  ];
+  assert.match(getRequiredContributionStep(ctx) || "", /siebenhundert zehn Euro monatlich/);
+});
+
 test("allows declining a contribution without inventing a personal calculation or asking forever", () => {
   const ctx = buildPkvContext();
   ctx.callObjective = "Zehn-Jahres-Ausblick";

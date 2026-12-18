@@ -187,6 +187,13 @@ export function buildPkvCostIncreaseFollowup(previousAssistantText: string, user
   return buildPkvContributionQuestion();
 }
 
+function requiresPkvProjection(ctx: CallContext): boolean {
+  if (ctx.topicKind !== "pkv" || isShortPkvTopic(ctx.policyTopic || ctx.topic)) return false;
+  if (/(?:zehn[- ]jahres|zehn\s+jahre|10[- ]jahre)/i.test(ctx.callObjective || "")) return true;
+  return /(?:^|\b)private(?:\s+kranken)?versicherung\b/i.test(ctx.policyTopic || ctx.topic || "")
+    || /(?:zehn\s+jahre|zehn-jahres|10-jahres)/i.test(ctx.topicPolicyPrompt || "");
+}
+
 /**
  * Controller steps (projection, slots, preparation, ...) keep their exact wording, but Gloria first
  * reacts naturally to what the person just said instead of jumping straight to the next script line.
@@ -238,7 +245,7 @@ export function isSyntheticTranscriptionPrompt(text: string): boolean {
 }
 
 export function buildRequiredContributionProjection(ctx: CallContext): string | undefined {
-  if (ctx.topicKind !== "pkv" || isShortPkvTopic(ctx.policyTopic || ctx.topic) || !/(?:zehn[- ]jahres|zehn\s+jahre|10[- ]jahre)/i.test(ctx.callObjective || "")) return undefined;
+  if (!requiresPkvProjection(ctx)) return undefined;
   const latest = ctx.transcript.at(-1);
   if (latest?.role !== "user" || !extractContributionPhrase(latest.text)) return undefined;
   const currentContribution = extractCurrentContributionPhrase(ctx.transcript);
@@ -247,7 +254,7 @@ export function buildRequiredContributionProjection(ctx: CallContext): string | 
 }
 
 export function getRequiredContributionStep(ctx: CallContext): string | undefined {
-  if (ctx.topicKind !== "pkv" || isShortPkvTopic(ctx.policyTopic || ctx.topic) || !/(?:zehn[- ]jahres|zehn\s+jahre|10[- ]jahre)/i.test(ctx.callObjective || "")) return undefined;
+  if (!requiresPkvProjection(ctx)) return undefined;
   const contribution = extractCurrentContributionPhrase(ctx.transcript);
   const projection = convertNumbersForSpeech(buildTenYearProjectionSentence(contribution));
   if (ctx.transcript.some((turn) => turn.role === "assistant" && turn.text.includes(projection))) return undefined;
