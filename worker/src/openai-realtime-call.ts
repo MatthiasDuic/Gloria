@@ -187,6 +187,12 @@ export function buildPkvCostIncreaseFollowup(previousAssistantText: string, user
   return buildPkvContributionQuestion();
 }
 
+export function buildPkvAppointmentDetailsAnswer(userText: string): string | undefined {
+  if (!/\b(?:ablauf|besprochen|besprechen|besprechungsinhalt|inhalt|vorgehen|vorhaben|verkaufen|termin machen|termin vereinbaren|worum|worums|genau worum|was genau|wie (?:läuft|laeuft|genau)|keine[n]? termin.*(?:nicht.*(?:weiß|weis)|weiß|weis).*worum)\b/i.test(userText)) return undefined;
+  if (!/\b(?:termin|gespr(?:äa)ch|kennenlernen|besprochen|besprechen|besprechungsinhalt|inhalt|ablauf|vorgehen|verkaufen|worum|was genau|wie (?:läuft|laeuft)|genau)\b/i.test(userText)) return undefined;
+  return "Im kurzen Orientierungsgespräch geht es zunächst darum, Ihre persönliche Gesundheitskosten-Situation einzuordnen und zu verstehen, wie sich die Belastung bis zum Ruhestand entwickeln kann. Herr Duic erklärt danach transparent seinen Ansatz und zeigt, welche allgemeinen Möglichkeiten grundsätzlich in Betracht kommen; konkrete Empfehlungen gibt es erst nach Prüfung Ihrer Situation im Termin. Es ist unverbindlich und kein Abschlussgespräch.";
+}
+
 function requiresPkvProjection(ctx: CallContext): boolean {
   if (ctx.topicKind !== "pkv" || isShortPkvTopic(ctx.policyTopic || ctx.topic)) return false;
   if (/(?:zehn[- ]jahres|zehn\s+jahre|10[- ]jahre)/i.test(ctx.callObjective || "")) return true;
@@ -2079,6 +2085,13 @@ export async function handleOpenAiRealtimeTelnyxStream(
         return;
       }
       if (bookingInProgress) return;
+      const pkvAppointmentDetails = event.type === "customer_question" && currentContext.topicKind === "pkv" && !shortPkv
+        ? buildPkvAppointmentDetailsAnswer(transcript)
+        : undefined;
+      if (pkvAppointmentDetails) {
+        requestDeterministicSpeech(`${pkvAppointmentDetails} Passt Ihnen dafür eher vormittags oder nachmittags?`);
+        return;
+      }
       const pkvCostIncreaseFollowup = currentContext.topicKind === "pkv" && !shortPkv
         ? buildPkvCostIncreaseFollowup(previousAssistantText, transcript)
         : undefined;

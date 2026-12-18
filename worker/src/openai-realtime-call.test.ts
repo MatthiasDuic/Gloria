@@ -42,7 +42,7 @@ import test from "node:test";
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { buildGatekeeperIntro, buildGatekeeperTopicInstruction, buildGatekeeperTransferRequest, hasDeterministicGatekeeperTopic } from "./openai-realtime-call.js";
 import { buildAiIdentityAnswer, planInterruptedOpening, buildDataSourceAnswer, buildDecisionMakerIdentity, buildOptOutFarewell, buildOwnerAffiliation, DATA_SOURCE_LIST_OFFER } from "./openai-realtime-call.js";
-import { buildDecisionMakerIntro, buildDecisionMakerIntroInstructions, buildDecisionMakerOpening, buildDecisionMakerTopicQuestion, buildNoStrategyAcknowledgementInstruction, buildPkvCostIncreaseFollowup, buildRealtimeInstructions, buildRealtimeResponseInstructions, buildRequiredContributionProjection, buildSituationalReactionInstruction, getRequiredContributionStep, hasRequestedHumanTransfer, hasAffirmedAssistantEndQuestion, isLikelyIncompleteAssistantTurn, isLikelyNoiseTranscript, isNoStrategyAnswer, isSyntheticTranscriptionPrompt, notifyCallAction, openAiAudioFormat, OPENAI_REALTIME_INPUT_NOISE_REDUCTION, shouldOfferBasicInfoEmailAfterAppointmentRejection, shouldRecoverInterruptedBargeIn } from "./openai-realtime-call.js";
+import { buildDecisionMakerIntro, buildDecisionMakerIntroInstructions, buildDecisionMakerOpening, buildDecisionMakerTopicQuestion, buildNoStrategyAcknowledgementInstruction, buildPkvAppointmentDetailsAnswer, buildPkvCostIncreaseFollowup, buildRealtimeInstructions, buildRealtimeResponseInstructions, buildRequiredContributionProjection, buildSituationalReactionInstruction, getRequiredContributionStep, hasRequestedHumanTransfer, hasAffirmedAssistantEndQuestion, isLikelyIncompleteAssistantTurn, isLikelyNoiseTranscript, isNoStrategyAnswer, isSyntheticTranscriptionPrompt, notifyCallAction, openAiAudioFormat, OPENAI_REALTIME_INPUT_NOISE_REDUCTION, shouldOfferBasicInfoEmailAfterAppointmentRejection, shouldRecoverInterruptedBargeIn } from "./openai-realtime-call.js";
 import { shouldRetryElevenLabsStream } from "./elevenlabs-tts.js";
 import { isSuppliedAppointmentSlot } from "./appointment-controller.js";
 import { newContext } from "./state.js";
@@ -1375,6 +1375,15 @@ test("PKV kurz names only the general appointment topic at reception", () => {
   const intro = buildGatekeeperIntro(newContext({ callSid: "test", streamSid: "test", topic: "PKV kurz", contactName: "Herr Neumann" }));
   assert.match(intro, /Gesprächstermin zum Thema Gesundheitskosten im Ruhestand.*mit Herrn Neumann verbinden/);
   assert.doesNotMatch(intro, /private Krankenversicherung|Diagnos/);
+});
+
+test("answers appointment process questions explicitly instead of giving a generic sales answer", () => {
+  const answer = buildPkvAppointmentDetailsAnswer("Ich mache keinen Termin, wenn ich nicht weiß, genau worum es geht.");
+  assert.match(answer || "", /persönliche Gesundheitskosten-Situation/i);
+  assert.match(answer || "", /Herr Duic/i);
+  assert.match(answer || "", /konkrete Empfehlungen.*erst nach Prüfung/i);
+  assert.match(answer || "", /kein Abschlussgespräch/i);
+  assert.equal(buildPkvAppointmentDetailsAnswer("Sind Sie noch da?"), undefined);
 });
 
 test("the situational reaction instruction keeps controller facts out of the model's reaction", () => {
